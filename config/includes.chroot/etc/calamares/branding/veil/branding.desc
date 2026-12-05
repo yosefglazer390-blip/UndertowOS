@@ -1,0 +1,37 @@
+---
+componentName: veil
+
+welcomeStyleCalamares: true
+welcomeExpandingLogo: true
+windowExpanding: normal
+windowSize: 900px,620px
+windowPlacement: center
+sidebar: widget
+navigation: widget
+
+strings:
+    productName:         Undertow
+    shortProductName:    Undertow
+    version:             1.0.7
+    shortVersion:        1.0.7
+    versionedName:       Undertow 1.0.7
+    shortVersionedName:  Undertow 1.0.7
+    bootloaderEntryName: Undertow
+    productUrl:          https://example.invalid/veil
+    supportUrl:          https://example.invalid/veil/help
+    knownIssuesUrl:      https://example.invalid/veil/issues
+    releaseNotesUrl:     https://example.invalid/veil/notes
+
+images:
+    productLogo:    "veil-orb.png"
+    productIcon:    "veil-orb.png"
+    productWelcome: "welcome.png"
+
+slideshow:    "show.qml"
+slideshowAPI: 2
+
+style:
+    SidebarBackground:        "#1c242e"
+    SidebarText:              "#e8edf2"
+    SidebarTextCurrent:       "#ffffff"
+    SidebarBackgroundCurrent: "#4a90d9"

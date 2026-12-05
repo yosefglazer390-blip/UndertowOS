@@ -1,0 +1,43 @@
+# Undertow releases: push a tag like v1.0.6 and GitHub packages, signs and publishes
+# the update. Every Undertow computer then finds it (Personalize › More › Updates).
+name: Release an Undertow update
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Load Undertow's signing key
+        env:
+          UNDERTOW_SIGNING_KEY: ${{ secrets.UNDERTOW_SIGNING_KEY }}
+        run: |
+          if [ -z "$UNDERTOW_SIGNING_KEY" ]; then
+            echo "::error::Add the UNDERTOW_SIGNING_KEY secret (Settings > Secrets and variables > Actions)"; exit 1
+          fi
+          printf '%s\n' "$UNDERTOW_SIGNING_KEY" | gpg --batch --import
+          # it must be the key whose public half ships inside Undertow
+          gpg --list-secret-keys --with-colons | grep -q "$(cat config/includes.chroot/usr/share/veil/undertow-update.fingerprint)"
+
+      - name: Check the version matches the tag
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          grep -q "^VERSION_ID=\"$V\"" config/hooks/normal/0100-veil-branding.hook.chroot || {
+            echo "::error::Run 'sh tools/set-version.sh $V' and commit before tagging v$V"; exit 1; }
+
+      - name: Package and sign the update
+        run: sh tools/make-update.sh "${GITHUB_REF_NAME#v}" out
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" out/* --title "Undertow $V" --notes-file <(python3 -c 'import json; print(json.load(open("out/latest.json"))["notes"])') --latest

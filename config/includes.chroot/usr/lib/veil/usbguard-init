@@ -1,0 +1,12 @@
+#!/bin/sh
+# usbguard-init: before USB guard starts, allow the devices that are plugged in
+# right now (keyboard, mouse, webcam, the Undertow USB stick, VirtualBox's own devices).
+# Anything plugged in later asks first.
+R=/etc/usbguard/rules.conf
+command -v usbguard >/dev/null || exit 0
+if [ ! -s "$R" ] || grep -q 'boot=live' /proc/cmdline; then
+  usbguard generate-policy > "$R.new" 2>/dev/null && [ -s "$R.new" ] && mv "$R.new" "$R" || rm -f "$R.new"
+fi
+touch "$R"; chmod 600 "$R"; chown root:root "$R"
+mkdir -p /var/log/usbguard
+exit 0

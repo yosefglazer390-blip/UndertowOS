@@ -1,0 +1,8 @@
+[Unit]
+Description=Undertow: watch Tor connection for Private Session
+After=veil-tor.service
+BindsTo=veil-tor.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/veil/tor-watch

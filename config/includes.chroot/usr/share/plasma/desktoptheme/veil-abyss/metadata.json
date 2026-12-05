@@ -1,0 +1,11 @@
+{
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Description": "True black glass panels and menus with a cyan rim of light",
+        "Id": "veil-abyss",
+        "License": "GPL-3.0-or-later",
+        "Name": "Undertow Abyss",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

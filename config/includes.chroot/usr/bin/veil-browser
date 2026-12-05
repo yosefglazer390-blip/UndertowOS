@@ -1,0 +1,22 @@
+#!/bin/sh
+# veil-browser: opens the right browser for the current privacy level.
+#   Everyday -> Firefox ESR (hardened, tracker blocking, uBlock Origin)
+#   Private / Private Session -> Tor Browser
+mode=$(veil-privacy status | sed -n 's/.*mode=\([a-z]*\).*/\1/p')
+
+case "$mode" in
+  private)
+    exec veil-torbrowser "$@"
+    ;;
+  session)
+    # Use the system Tor started by Private Session (avoids Tor-over-Tor)
+    export TOR_SKIP_LAUNCH=1
+    export TOR_SOCKS_HOST=127.0.0.1 TOR_SOCKS_PORT=9050
+    export TOR_CONTROL_HOST=127.0.0.1 TOR_CONTROL_PORT=9051
+    export TOR_CONTROL_COOKIE_AUTH_FILE=/run/veil/tor/control.cookie
+    exec veil-torbrowser "$@"
+    ;;
+  *)
+    exec veil-sandbox firefox firefox-esr "$@"
+    ;;
+esac

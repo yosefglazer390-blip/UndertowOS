@@ -1,0 +1,5 @@
+[General]
+# Don't keep copied text after you log out, and keep only the latest item
+KeepClipboardContents=false
+MaxClipItems=1
+IgnoreImages=true

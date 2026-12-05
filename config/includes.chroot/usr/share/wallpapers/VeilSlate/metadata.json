@@ -1,0 +1,8 @@
+{
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Id": "VeilSlate",
+        "License": "CC-BY-SA-4.0",
+        "Name": "Undertow Slate"
+    }
+}

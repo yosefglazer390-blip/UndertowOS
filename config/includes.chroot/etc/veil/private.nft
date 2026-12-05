@@ -1,0 +1,41 @@
+#!/usr/sbin/nft -f
+# Undertow: Private Session firewall. Only Tor may reach the internet.
+# Every other app's TCP is redirected into Tor, DNS goes to Tor's resolver,
+# and anything else (UDP, IPv6, direct connections) is dropped.
+
+table inet veil_private
+delete table inet veil_private
+
+table inet veil_private {
+  chain nat_out {
+    type nat hook output priority -100; policy accept;
+    oif lo return
+    meta skuid "debian-tor" return
+    ip daddr 127.0.0.0/8 return
+    meta l4proto udp udp dport 53 redirect to :5353
+    meta l4proto tcp tcp flags & (fin|syn|rst|ack) == syn redirect to :9040
+  }
+
+  chain output {
+    type filter hook output priority 10; policy drop;
+    oif lo accept
+    meta skuid "debian-tor" ct state { new, established, related } accept
+    ip daddr 127.0.0.0/8 accept
+    # DHCP so the network connection itself still works
+    udp sport 68 udp dport 67 accept
+    udp sport 546 udp dport 547 accept
+    log prefix "veil-private-drop " limit rate 5/minute drop
+  }
+
+  chain input {
+    type filter hook input priority 10; policy drop;
+    iif lo accept
+    ct state established,related accept
+    udp sport 67 udp dport 68 accept
+    udp sport 547 udp dport 546 accept
+  }
+
+  chain forward {
+    type filter hook forward priority 10; policy drop;
+  }
+}

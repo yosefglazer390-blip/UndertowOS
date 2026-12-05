@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Shoreline panic
+Comment=Hide every Shoreline chat, mute it and lock the screen
+Exec=shoreline panic
+Icon=org.veil.shoreline
+NoDisplay=true
+X-KDE-GlobalAccel-CommandShortcut=true

@@ -1,0 +1,82 @@
+#!/bin/sh
+# veil-apps: helper for the Undertow launcher.
+#   veil-apps list               one app per line: path<TAB>name<TAB>icon<TAB>description
+#   veil-apps launch FILE        start the app described by a .desktop file
+#   veil-apps user               full name<TAB>home folder
+#   veil-apps power ACTION       shutdown | restart | logout | lock
+set -e
+
+dirs() {
+  echo "${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+  echo "$HOME/.local/share/flatpak/exports/share/applications"
+  echo "/var/lib/flatpak/exports/share/applications"
+  echo "/usr/local/share/applications"
+  echo "/usr/share/applications"
+}
+
+list() {
+  seen=" "
+  dirs | while read -r d; do
+    [ -d "$d" ] || continue
+    for f in "$d"/*.desktop; do
+      [ -f "$f" ] || continue
+      id=$(basename "$f")
+      case "$seen" in *" $id "*) continue ;; esac
+      seen="$seen$id "
+      awk -v path="$f" '
+        /^\[/ { sec = $0; next }
+        sec != "[Desktop Entry]" { next }
+        /^Type=/        { type = substr($0, 6) }
+        /^Name=/        { name = substr($0, 6) }
+        /^GenericName=/ { gen = substr($0, 13) }
+        /^Comment=/     { com = substr($0, 9) }
+        /^Icon=/        { icon = substr($0, 6) }
+        /^NoDisplay=true/ { hide = 1 }
+        /^Hidden=true/    { hide = 1 }
+        /^OnlyShowIn=/  { only = substr($0, 12) }
+        /^NotShowIn=/   { if (index(substr($0, 11), "KDE")) hide = 1 }
+        END {
+          if (hide || type != "Application" || name == "") exit
+          if (only != "" && !index(only, "KDE")) exit
+          desc = (gen != "") ? gen : com
+          gsub(/\t/, " ", name); gsub(/\t/, " ", desc)
+          printf "%s\t%s\t%s\t%s\n", path, name, icon, desc
+        }' "$f"
+    done
+  done | sort -t "$(printf '\t')" -k2,2f
+}
+
+launch() {
+  f="$1"
+  [ -f "$f" ] || { echo "veil-apps: no such app: $f" >&2; exit 1; }
+  exec_line=$(awk '/^\[/{s=$0;next} s=="[Desktop Entry]" && /^Exec=/{print substr($0,6); exit}' "$f")
+  term=$(awk '/^\[/{s=$0;next} s=="[Desktop Entry]" && /^Terminal=/{print substr($0,10); exit}' "$f")
+  # Drop desktop-entry field codes (%f %u %F %U %i %c %k ...)
+  cmd=$(printf '%s' "$exec_line" | sed -e 's/%[fFuUdDnNickvm]//g' -e 's/%%/%/g')
+  [ "$term" = "true" ] && cmd="konsole -e $cmd"
+  setsid -f sh -c "$cmd" >/dev/null 2>&1 < /dev/null
+}
+
+user_info() {
+  full=$(getent passwd "$(id -un)" | cut -d: -f5 | cut -d, -f1)
+  [ -n "$full" ] || full=$(id -un)
+  printf '%s\t%s\n' "$full" "$HOME"
+}
+
+power() {
+  case "$1" in
+    shutdown) dbus-send --session --type=method_call --dest=org.kde.LogoutPrompt /LogoutPrompt org.kde.LogoutPrompt.promptShutDown ;;
+    restart)  dbus-send --session --type=method_call --dest=org.kde.LogoutPrompt /LogoutPrompt org.kde.LogoutPrompt.promptReboot ;;
+    logout)   dbus-send --session --type=method_call --dest=org.kde.LogoutPrompt /LogoutPrompt org.kde.LogoutPrompt.promptLogout ;;
+    lock)     loginctl lock-session ;;
+    *) echo "usage: veil-apps power shutdown|restart|logout|lock" >&2; exit 2 ;;
+  esac
+}
+
+case "$1" in
+  list) list ;;
+  launch) launch "$2" ;;
+  user) user_info ;;
+  power) power "$2" ;;
+  *) echo "usage: veil-apps list | launch FILE | user | power ACTION" >&2; exit 2 ;;
+esac

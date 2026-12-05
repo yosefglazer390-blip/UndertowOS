@@ -1,0 +1,77 @@
+#!/bin/sh
+# veil-torbrowser: install (first run) and start Tor Browser for this user.
+#
+# First run: downloads the latest Tor Browser for Linux from torproject.org,
+# verifies it against the Tor Browser Developers signing key shipped with Undertow
+# (/usr/share/veil/torbrowser-keyring.gpg), and unpacks it into your home folder.
+# After that Tor Browser keeps itself up to date.
+set -e
+
+DIR="${XDG_DATA_HOME:-$HOME/.local/share}/veil/tor-browser"
+START="$DIR/tor-browser/Browser/start-tor-browser"
+SYSTEM_KEYRING=/usr/share/veil/torbrowser-keyring.gpg
+USER_KEYRING="${XDG_DATA_HOME:-$HOME/.local/share}/veil/torbrowser-keyring.gpg"
+FPR=EF6E286DDA85EA2A4BA7DE684E2C6E8793298290
+WKD="https://openpgpkey.torproject.org/.well-known/openpgpkey/torproject.org/hu/kounek7zrdx745qydx6p59t9mqjpuhdf"
+INDEX="https://aus1.torproject.org/torbrowser/update_3/release/downloads.json"
+
+say() {
+  echo "$1"
+  if command -v kdialog >/dev/null 2>&1; then kdialog --title "Tor Browser" --passivepopup "$1" 8 2>/dev/null & fi
+}
+fail() {
+  echo "veil-torbrowser: $1" >&2
+  if command -v kdialog >/dev/null 2>&1; then kdialog --title "Tor Browser" --error "$1" 2>/dev/null; fi
+  exit 1
+}
+
+# Get the Tor Browser Developers key if the ISO didn't include it; only accepted
+# when its fingerprint matches the one the Tor Project publishes.
+fetch_key() {
+  command -v gpg >/dev/null 2>&1 || return 1
+  GH=$(mktemp -d)
+  curl -fsSL --retry 2 "$WKD" 2>/dev/null | gpg --homedir "$GH" --batch --import >/dev/null 2>&1 || true
+  if ! gpg --homedir "$GH" --batch --list-keys "$FPR" >/dev/null 2>&1; then
+    gpg --homedir "$GH" --batch --auto-key-locate nodefault,wkd --locate-keys torbrowser@torproject.org >/dev/null 2>&1 || true
+  fi
+  if gpg --homedir "$GH" --batch --with-colons --list-keys "$FPR" 2>/dev/null | grep -q "^fpr:::::::::$FPR:"; then
+    mkdir -p "$(dirname "$USER_KEYRING")"
+    gpg --homedir "$GH" --batch --export "$FPR" > "$USER_KEYRING"
+    rm -rf "$GH"; return 0
+  fi
+  rm -rf "$GH"; return 1
+}
+
+install_tb() {
+  if [ -f "$SYSTEM_KEYRING" ]; then KEYRING="$SYSTEM_KEYRING"
+  elif [ -f "$USER_KEYRING" ] || fetch_key; then KEYRING="$USER_KEYRING"
+  else fail "Couldn't get the Tor Project's signing key, so Tor Browser can't be verified. Check your internet connection and try again."
+  fi
+  command -v gpgv >/dev/null 2>&1 || fail "gpgv is missing, so the download can't be verified."
+
+  say "Downloading Tor Browser (about 120 MB). It will open when ready."
+  TMP=$(mktemp -d)
+  trap 'rm -rf "$TMP"' EXIT
+
+  curl -fsSL --retry 3 "$INDEX" -o "$TMP/downloads.json" || fail "Couldn't reach torproject.org. Check your internet connection."
+  URL=$(grep -o 'https://[^"]*tor-browser-linux-x86_64-[^"]*\.tar\.xz' "$TMP/downloads.json" | head -n1)
+  [ -n "$URL" ] || fail "Couldn't find the Tor Browser download link."
+
+  curl -fL --retry 3 "$URL" -o "$TMP/tb.tar.xz" || fail "Download failed."
+  curl -fsSL --retry 3 "$URL.asc" -o "$TMP/tb.tar.xz.asc" || fail "Signature download failed."
+
+  if ! gpgv --keyring "$KEYRING" "$TMP/tb.tar.xz.asc" "$TMP/tb.tar.xz" >/dev/null 2>&1; then
+    fail "The download did NOT match the Tor Project's signature, so it was deleted. Try again later."
+  fi
+
+  rm -rf "$DIR.new"
+  mkdir -p "$DIR.new"
+  tar -xJf "$TMP/tb.tar.xz" -C "$DIR.new"
+  rm -rf "$DIR"
+  mv "$DIR.new" "$DIR"
+  [ -x "$START" ] || fail "Tor Browser unpacked, but its launcher wasn't where expected."
+  say "Tor Browser verified and installed."
+}
+
+[ -x "$START" ] || install_tb
+exec "$START" --detach "$@"

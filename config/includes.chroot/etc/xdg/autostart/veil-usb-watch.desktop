@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Undertow Guard USB prompts
+Exec=/usr/lib/veil/usb-watch
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=2

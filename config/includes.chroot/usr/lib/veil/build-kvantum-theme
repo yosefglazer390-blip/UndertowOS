@@ -1,0 +1,92 @@
+#!/bin/sh
+# build-kvantum-theme DEST_DIR [graphite|abyss]
+# Derives the VeilGraphite (or VeilAbyss) Kvantum theme from a stock dark theme:
+# copies its SVG and kvconfig, recolors the SVG to the Undertow palette,
+# then applies Undertow's colors and translucency settings to the kvconfig.
+set -e
+
+DEST="${1:-/usr/share/Kvantum}"
+LOOK="${2:-graphite}"
+case "$LOOK" in
+  abyss)  # true black glass, cyan light
+    NAME=VeilAbyss; C_HL='#1fb4dc'; C_WIN='#050608'; C_BASE='#000000'; C_ALT='#08090c'; C_BTN='#14171c'
+    C_LIGHT='#3a414b'; C_MIDL='#22272e'; C_DARK='#000000'; C_MID='#0e1014'; C_IHL='#16708a'
+    C_TEXT='#eaf6ff'; C_DIS='#5a626d'; C_LINK='#7fe9ff'; C_VISIT='#c9a2ff'; COMMENT='Undertow Abyss: true black glass and cyan light' ;;
+  *)      # graphite: smoked glass, steel blue
+    NAME=VeilGraphite; C_HL='#4a90d9'; C_WIN='#1c242e'; C_BASE='#141a21'; C_ALT='#18202a'; C_BTN='#2c343e'
+    C_LIGHT='#566270'; C_MIDL='#3a4450'; C_DARK='#0c1118'; C_MID='#232b35'; C_IHL='#3a5f88'
+    C_TEXT='#e8edf2'; C_DIS='#6b7684'; C_LINK='#8fbbe8'; C_VISIT='#b5a3e0'; COMMENT='Undertow Graphite: smoked glass and steel blue' ;;
+esac
+OUT="$DEST/$NAME"
+
+BASE=""
+for dir in /usr/share/Kvantum "$HOME/.config/Kvantum"; do
+  for t in KvArcDark KvDark KvFlat; do
+    if [ -f "$dir/$t/$t.svg" ] && [ -f "$dir/$t/$t.kvconfig" ]; then
+      BASE="$dir/$t/$t"; break 2
+    fi
+  done
+done
+
+if [ -z "$BASE" ]; then
+  echo "build-kvantum-theme: no stock Kvantum theme found (install qt-style-kvantum-themes)" >&2
+  exit 0
+fi
+echo "build-kvantum-theme: deriving $NAME from $BASE"
+
+mkdir -p "$OUT"
+
+# 1) Recolor the SVG: Arc Dark palette -> Undertow Graphite palette.
+sed \
+  -e "s/#5294e2/$C_HL/gI" \
+  -e "s/#383c4a/$C_WIN/gI" \
+  -e "s/#404552/$C_BTN/gI" \
+  -e "s/#2f343f/$C_BASE/gI" \
+  -e "s/#4b5162/$C_MIDL/gI" \
+  -e "s/#353945/$C_ALT/gI" \
+  -e "s/#d3dae3/$C_TEXT/gI" \
+  "$BASE.svg" > "$OUT/$NAME.svg"
+
+# 2) Start from the base kvconfig, then set Undertow's values.
+cp "$BASE.kvconfig" "$OUT/$NAME.kvconfig"
+CFG="$OUT/$NAME.kvconfig"
+
+set_key() { # section key value
+  if grep -q "^$2=" "$CFG"; then
+    sed -i "s|^$2=.*|$2=$3|" "$CFG"
+  else
+    sed -i "/^\[$1\]/a $2=$3" "$CFG"
+  fi
+}
+
+set_key '%General' author 'Undertow'
+set_key '%General' comment "$COMMENT"
+set_key '%General' translucent_windows true
+set_key '%General' blurring true
+set_key '%General' popup_blurring true
+set_key '%General' reduce_window_opacity 10
+set_key '%General' reduce_menu_opacity 12
+set_key '%General' menu_shadow_depth 12
+set_key '%General' composite true
+
+set_key GeneralColors window.color "$C_WIN"
+set_key GeneralColors base.color "$C_BASE"
+set_key GeneralColors alt.base.color "$C_ALT"
+set_key GeneralColors button.color "$C_BTN"
+set_key GeneralColors light.color "$C_LIGHT"
+set_key GeneralColors mid.light.color "$C_MIDL"
+set_key GeneralColors dark.color "$C_DARK"
+set_key GeneralColors mid.color "$C_MID"
+set_key GeneralColors highlight.color "$C_HL"
+set_key GeneralColors inactive.highlight.color "$C_IHL"
+set_key GeneralColors text.color "$C_TEXT"
+set_key GeneralColors window.text.color "$C_TEXT"
+set_key GeneralColors button.text.color "$C_TEXT"
+set_key GeneralColors disabled.text.color "$C_DIS"
+set_key GeneralColors tooltip.text.color "$C_TEXT"
+set_key GeneralColors highlight.text.color '#ffffff'
+set_key GeneralColors link.color "$C_LINK"
+set_key GeneralColors link.visited.color "$C_VISIT"
+set_key GeneralColors progress.indicator.text.color '#ffffff'
+
+echo "build-kvantum-theme: wrote $OUT"

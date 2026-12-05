@@ -1,0 +1,5 @@
+#!/bin/sh
+# Build the VeilGraphite and VeilAbyss Kvantum themes from a stock Kvantum theme.
+set -e
+/usr/lib/veil/build-kvantum-theme /usr/share/Kvantum graphite
+/usr/lib/veil/build-kvantum-theme /usr/share/Kvantum abyss

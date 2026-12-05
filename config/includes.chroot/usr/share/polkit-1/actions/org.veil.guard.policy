@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Undertow</vendor>
+  <action id="org.veil.guard.on">
+    <description>Turn on an Undertow Guard protection</description>
+    <message>Turn on an Undertow Guard protection</message>
+    <icon_name>security-high</icon_name>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/veil/guard-on</annotate>
+  </action>
+  <action id="org.veil.guard.audit">
+    <description>Run the Undertow Guard security audit</description>
+    <message>Run the security audit (it only reads, it changes nothing)</message>
+    <icon_name>security-high</icon_name>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/veil/guard-audit</annotate>
+  </action>
+  <action id="org.veil.guard.off">
+    <description>Turn off an Undertow Guard protection</description>
+    <message>Turning off a protection needs your password, so a bad program can't do it quietly</message>
+    <icon_name>security-low</icon_name>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/veil/guard-off</annotate>
+  </action>
+</policyconfig>

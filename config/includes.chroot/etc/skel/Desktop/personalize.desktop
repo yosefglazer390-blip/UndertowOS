@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Personalize
+Exec=veil-personalize
+Icon=preferences-desktop
+Terminal=false

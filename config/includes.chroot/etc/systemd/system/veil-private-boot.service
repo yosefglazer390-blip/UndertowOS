@@ -1,0 +1,15 @@
+[Unit]
+Description=Undertow: Private Session chosen in the boot menu (before networking starts)
+ConditionKernelCommandLine=veil.private=1
+DefaultDependencies=no
+After=local-fs.target systemd-tmpfiles-setup.service nftables.service
+Before=network-pre.target NetworkManager.service systemd-resolved.service systemd-timesyncd.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/veil/private-session --boot
+
+[Install]
+WantedBy=multi-user.target

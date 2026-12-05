@@ -1,0 +1,42 @@
+#!/bin/sh
+# Installer: make it say Undertow everywhere, and leave exactly one way to start it.
+set -e
+
+# 1) Undertow's branding, wherever Calamares reads its settings from
+for conf in /etc/calamares/settings.conf /usr/share/calamares/settings.conf; do
+  [ -f "$conf" ] || continue
+  if grep -q '^[[:space:]]*branding:' "$conf"; then
+    sed -i 's/^\([[:space:]]*\)branding:.*/\1branding: veil/' "$conf"
+  else
+    printf '\nbranding: veil\n' >> "$conf"
+  fi
+  echo "Undertow branding set in $conf"
+done
+# Calamares looks for branding under both /etc and /usr/share
+if [ -d /etc/calamares/branding/veil ] && [ -d /usr/share/calamares ]; then
+  mkdir -p /usr/share/calamares/branding
+  rm -rf /usr/share/calamares/branding/veil
+  cp -a /etc/calamares/branding/veil /usr/share/calamares/branding/veil
+fi
+
+# 2) Every installer launcher (Start menu, desktop, autostart) becomes "Install Undertow".
+#    The desktop icon is made by Undertow itself (live-installer-shortcut), so Debian's
+#    copies on the desktop are removed and the menu entry is kept once.
+for dir in /usr/share/applications /etc/skel/Desktop /etc/xdg/autostart /usr/share/kservices5 /usr/share/kservices6; do
+  [ -d "$dir" ] || continue
+  for f in "$dir"/*.desktop; do
+    [ -f "$f" ] || continue
+    grep -qiE '^Exec=.*(install-debian|calamares)' "$f" || continue
+    case "$dir" in
+      /etc/skel/Desktop|/etc/xdg/autostart) rm -f "$f"; echo "removed extra installer launcher $f"; continue ;;
+    esac
+    sed -i -e '/^Name\[/d' -e '/^GenericName\[/d' -e '/^Comment\[/d' -e '/^Keywords\[/d' \
+           -e 's/^Name=.*/Name=Install Undertow/' -e 's/^GenericName=.*/GenericName=Installer/' \
+           -e 's/^Comment=.*/Comment=Install Undertow on this computer/' -e 's/^Icon=.*/Icon=veil-orb/' "$f"
+    echo "renamed installer launcher $f"
+  done
+done
+# the installer's own window/program name, if Debian ships a polkit message for it
+for p in /usr/share/polkit-1/actions/*calamares*.policy; do
+  [ -f "$p" ] && sed -i -e 's/Debian Installer/Undertow Installer/g' -e 's/Install Debian/Install Undertow/g' "$p" || true
+done

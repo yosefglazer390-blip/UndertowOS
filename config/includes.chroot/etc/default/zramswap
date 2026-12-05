@@ -1,0 +1,4 @@
+# Compressed swap in RAM: keeps Undertow responsive on 2–4 GB machines.
+ALGO=zstd
+PERCENT=50
+PRIORITY=100

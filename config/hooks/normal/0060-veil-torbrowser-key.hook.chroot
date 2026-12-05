@@ -1,0 +1,35 @@
+#!/bin/sh
+# Fetch the Tor Browser Developers signing key at build time and ship it as a
+# keyring, so veil-torbrowser can verify every Tor Browser download.
+# The key is only accepted if its fingerprint matches the one Tor publishes.
+set -e
+export DEBIAN_FRONTEND=noninteractive
+
+FPR=EF6E286DDA85EA2A4BA7DE684E2C6E8793298290
+OUT=/usr/share/veil/torbrowser-keyring.gpg
+WKD="https://openpgpkey.torproject.org/.well-known/openpgpkey/torproject.org/hu/kounek7zrdx745qydx6p59t9mqjpuhdf"
+
+# gnupg stays installed so Undertow can re-fetch the key later if this step fails
+apt-get install -y --no-install-recommends gnupg dirmngr
+
+GH=$(mktemp -d)
+trap 'rm -rf "$GH"' EXIT
+
+if curl -fsSL --retry 3 "$WKD" -o "$GH/key"; then
+  gpg --homedir "$GH" --batch --import "$GH/key" 2>/dev/null || true
+fi
+if ! gpg --homedir "$GH" --batch --list-keys "$FPR" >/dev/null 2>&1; then
+  gpg --homedir "$GH" --batch --auto-key-locate nodefault,wkd --locate-keys torbrowser@torproject.org >/dev/null 2>&1 || true
+fi
+if ! gpg --homedir "$GH" --batch --list-keys "$FPR" >/dev/null 2>&1; then
+  gpg --homedir "$GH" --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys "$FPR" >/dev/null 2>&1 || true
+fi
+
+if gpg --homedir "$GH" --batch --with-colons --list-keys "$FPR" 2>/dev/null | grep -q "^fpr:::::::::$FPR:"; then
+  install -d /usr/share/veil
+  gpg --homedir "$GH" --batch --export "$FPR" > "$OUT"
+  echo "veil: Tor Browser signing key installed ($FPR)"
+else
+  echo "veil: WARNING: couldn't fetch the Tor Browser signing key; Tor Browser install will refuse to run" >&2
+fi
+

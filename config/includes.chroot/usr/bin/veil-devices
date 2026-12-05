@@ -1,0 +1,41 @@
+#!/bin/sh
+# veil-devices: camera and microphone off-switches.
+#   veil-devices status            camera=on|off mic=on|off
+#   veil-devices camera on|off     unloads/reloads the webcam driver (asks once via polkit)
+#   veil-devices mic on|off        mutes/unmutes every microphone
+#
+# Camera "off" removes the driver from the kernel, so no app can open it
+# until you switch it back on (or restart).
+set -e
+
+cam_state() {
+  if lsmod 2>/dev/null | grep -q '^uvcvideo'; then echo on
+  elif ls /dev/video* >/dev/null 2>&1; then echo on
+  else echo off; fi
+}
+
+mic_state() {
+  if command -v wpctl >/dev/null 2>&1; then
+    if wpctl get-volume @DEFAULT_AUDIO_SOURCE@ 2>/dev/null | grep -q MUTED; then echo off; else echo on; fi
+  else
+    echo unknown
+  fi
+}
+
+case "$1" in
+  status)
+    echo "camera=$(cam_state) mic=$(mic_state)" ;;
+  camera)
+    case "$2" in
+      on|off) exec pkexec /usr/lib/veil/camera-switch "$2" ;;
+      *) echo "usage: veil-devices camera on|off" >&2; exit 2 ;;
+    esac ;;
+  mic)
+    case "$2" in
+      off) wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1 ;;
+      on)  wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0 ;;
+      *) echo "usage: veil-devices mic on|off" >&2; exit 2 ;;
+    esac
+    echo "mic=$(mic_state)" ;;
+  *) echo "usage: veil-devices status | camera on|off | mic on|off" >&2; exit 2 ;;
+esac

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Hook Undertow's shell style (prompt, aliases, welcome banner) into bash.
+set -e
+LINE='[ -f /usr/share/veil/bashrc ] && . /usr/share/veil/bashrc   # Undertow prompt + banner'
+for f in /etc/skel/.bashrc /root/.bashrc; do
+  [ -f "$f" ] || continue
+  grep -q '/usr/share/veil/bashrc' "$f" || printf '\n%s\n' "$LINE" >> "$f"
+done

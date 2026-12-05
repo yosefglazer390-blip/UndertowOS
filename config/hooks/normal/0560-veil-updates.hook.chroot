@@ -1,0 +1,5 @@
+#!/bin/sh
+# Undertow updates: check once a day for every user, and keep a place for backups.
+set -e
+systemctl --global enable undertow-update-check.timer >/dev/null 2>&1 || true
+install -d -m 755 /var/lib/undertow /var/lib/undertow/backups

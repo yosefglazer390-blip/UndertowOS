@@ -1,0 +1,13 @@
+#!/bin/sh
+# Runs as root during a Private Session:
+#  - makes Tor's control cookie readable so Tor Browser can use the system Tor
+#  - marks /run/veil/tor-ready once Tor has fully connected (for the shield)
+COOKIE=/run/veil/tor/control.cookie
+
+for i in $(seq 1 120); do
+  [ -f "$COOKIE" ] && { chmod 0644 "$COOKIE"; break; }
+  sleep 1
+done
+
+journalctl -u veil-tor.service -f -n 200 --no-pager -o cat 2>/dev/null \
+  | grep -q -m1 "Bootstrapped 100%" && touch /run/veil/tor-ready

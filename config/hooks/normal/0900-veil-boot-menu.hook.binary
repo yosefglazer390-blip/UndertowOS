@@ -1,0 +1,69 @@
+#!/bin/sh
+# Boot menu: name the normal entry "Undertow" and add "Undertow: Private Session",
+# which boots with veil.private=1 so the Tor-only network is up before the desktop.
+# Runs in the binary/ folder after live-build writes the menus.
+set -e
+
+# ---- GRUB (UEFI and most modern PCs) ----
+for cfg in boot/grub/grub.cfg; do
+  [ -f "$cfg" ] || continue
+  grep -q 'veil.private=1' "$cfg" && continue
+  awk '
+    BEGIN { copying = 0; done = 0; block = "" }
+    {
+      line = $0
+      if (!done && !copying && line ~ /^[ \t]*menuentry /) { copying = 1; block = "" }
+      if (copying) {
+        gsub(/Live system/, "Undertow", line)
+        block = block line "\n"
+        print line
+        if (line ~ /^[ \t]*}/) {
+          copying = 0; done = 1
+          n = split(block, L, "\n")
+          for (i = 1; i < n; i++) {
+            x = L[i]
+            if (x ~ /^[ \t]*menuentry /) { sub(/"[^"]*"/, "\"Undertow: Private Session (Tor, forgets everything)\"", x); sub(/ --hotkey=[^ ]*/, " --hotkey=p", x) }
+            if (x ~ /^[ \t]*linux[ \t]/) x = x " veil.private=1"
+            print x
+          }
+        }
+        next
+      }
+      gsub(/Live system/, "Undertow", line)
+      print line
+    }' "$cfg" > "$cfg.new" && mv "$cfg.new" "$cfg"
+  echo "veil: added Private Session to $cfg"
+done
+
+# ---- ISOLINUX/SYSLINUX (older BIOS PCs) ----
+for cfg in isolinux/live.cfg syslinux/live.cfg; do
+  [ -f "$cfg" ] || continue
+  grep -q 'veil.private=1' "$cfg" && continue
+  awk '
+    BEGIN { copying = 0; done = 0; block = "" }
+    {
+      line = $0
+      gsub(/Live system/, "Undertow", line)
+      if (!done && !copying && line ~ /^label /) { copying = 1; block = "" }
+      if (copying) {
+        if (line ~ /^[ \t]*$/) {
+          copying = 0; done = 1
+          print line
+          n = split(block, L, "\n")
+          for (i = 1; i < n; i++) {
+            x = L[i]
+            if (x ~ /^label /) x = "label veil-private"
+            if (x ~ /menu label/) x = "\tmenu label Undertow: ^Private Session (Tor, forgets everything)"
+            if (x ~ /menu default/) continue
+            if (x ~ /^[ \t]*append /) x = x " veil.private=1"
+            print x
+          }
+          print ""
+          next
+        }
+        block = block line "\n"
+      }
+      print line
+    }' "$cfg" > "$cfg.new" && mv "$cfg.new" "$cfg"
+  echo "veil: added Private Session to $cfg"
+done

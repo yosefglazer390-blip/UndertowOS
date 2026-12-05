@@ -1,0 +1,24 @@
+# "Install Undertow" from the live session (Calamares, Undertow-branded)
+calamares
+calamares-settings-debian
+
+# What the installer needs to partition, encrypt and make the disk bootable
+# (listed explicitly because recommends are off)
+cryptsetup
+dosfstools
+e2fsprogs
+efibootmgr
+grub-pc-bin
+grub-efi-amd64-bin
+grub-efi-amd64-signed
+shim-signed
+os-prober
+rsync
+# copying Undertow onto the disk: the installer unpacks the live system with unsquashfs
+squashfs-tools
+# partitioning (the partition tool drives sfdisk) and fixing up GPT disks
+fdisk
+gdisk
+# encrypted installs: unlock the disk at boot
+cryptsetup-initramfs
+

@@ -1,0 +1,17 @@
+[Unit]
+Description=Undertow: Tor for Private Session
+After=network.target
+ConditionPathExists=/run/veil/private-session
+
+[Service]
+# /var/lib is already writable under ProtectSystem=full; the folders are made below
+Type=simple
+ExecStartPre=/usr/bin/install -d -m 0700 -o debian-tor -g debian-tor /var/lib/tor-veil
+ExecStartPre=/usr/bin/install -d -m 0755 /run/veil
+ExecStartPre=/usr/bin/install -d -m 0755 -o debian-tor -g debian-tor /run/veil/tor
+ExecStart=/usr/bin/tor -f /etc/veil/torrc-private
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full

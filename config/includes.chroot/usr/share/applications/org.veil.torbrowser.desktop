@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Tor Browser
+Comment=Browse privately through the Tor network
+Exec=veil-torbrowser %u
+Icon=torbrowser
+Terminal=false
+Categories=Network;WebBrowser;

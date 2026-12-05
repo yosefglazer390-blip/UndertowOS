@@ -1,0 +1,4 @@
+#!/bin/sh
+# Turn an Undertow Guard protection OFF (asks for your password, so a bad program can't do it quietly).
+case "${1:-}" in downloads|usb|sandbox|firewall|updates|ssh) exec /usr/lib/veil/guard-admin set "$1" off ;; esac
+echo "usage: guard-off downloads|usb|sandbox|firewall|updates|ssh" >&2; exit 2

@@ -1,0 +1,168 @@
+#!/bin/sh
+# veil-guard: Undertow's protection centre.
+#   veil-guard                  open the Undertow Guard app
+#   veil-guard score            security checkup (STATUS<TAB>KEY<TAB>TITLE<TAB>DETAIL<TAB>FIX), then SCORE<TAB>n
+#   veil-guard state            downloads= usb= sandbox= (what's really active right now)
+#   veil-guard on|off KEY       KEY: downloads usb sandbox firewall updates ssh screenlock
+#   veil-guard fix KEY          same as "on KEY"
+#   veil-guard integrity        check that system files are exactly as Debian and Undertow shipped them
+#   veil-guard audit            deep audit with Lynis (score out of 100 plus tips)
+#   veil-guard trust FILE       "Run anyway": move a downloaded program to ~/Applications and run it
+#   veil-guard usb              list USB devices waiting for your OK
+CONF=/etc/veil/guard.conf
+conf() { v=$(sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -n1); echo "${v:-on}"; }
+is_live() { grep -q 'boot=live' /proc/cmdline; }
+
+downloads_active() { findmnt -n -o OPTIONS -M "$HOME/Downloads" 2>/dev/null | grep -qw noexec; }
+usb_active() { systemctl is-active -q usbguard 2>/dev/null; }
+sandbox_active() { [ "$(conf sandbox)" = on ] && command -v firejail >/dev/null 2>&1; }
+yn() { "$@" && echo on || echo off; }
+
+row() { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5"; }
+
+score() {
+  total=0; got=0
+  add() { # weight status key title detail fix
+    w=$1; shift; total=$((total + w))
+    case "$1" in PASS) got=$((got + w)) ;; WARN) got=$((got + w / 2)) ;; esac
+    row "$@"
+  }
+  if apt-config dump 2>/dev/null | grep -q 'APT::Periodic::Unattended-Upgrade "1"'; then
+    add 3 PASS updates "Automatic security updates" "Security fixes install by themselves every day." ""
+  else add 3 FAIL updates "Automatic security updates" "Off. Security holes won't get fixed unless you update by hand." updates; fi
+
+  if systemctl is-active -q nftables 2>/dev/null; then
+    add 3 PASS firewall "Firewall" "Nothing on the network can connect to this computer uninvited." ""
+  else add 3 FAIL firewall "Firewall" "Off. Other devices on your network could try to connect in." firewall; fi
+
+  if [ "$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)" = Y ]; then
+    add 2 PASS apparmor "App confinement (AppArmor)" "Apps and services are fenced in, so a hacked one can't take over." ""
+  else add 2 FAIL apparmor "App confinement (AppArmor)" "Not running. Restart Undertow; if it stays off, run veil-doctor." ""; fi
+
+  if downloads_active; then
+    add 2 PASS downloads "Downloads guard" "Programs in Downloads and on USB sticks can't start on their own." ""
+  else add 2 FAIL downloads "Downloads guard" "Off. A downloaded program could be started by accident." downloads; fi
+
+  if usb_active; then
+    add 2 PASS usb "USB guard" "New USB devices ask before they work (stops fake-keyboard attacks)." ""
+  else add 2 FAIL usb "USB guard" "Off. Any USB device works the moment it's plugged in." usb; fi
+
+  if sandbox_active; then
+    add 2 PASS sandbox "App sandboxes" "Firefox, Lagoon and Flash games can't touch the rest of your files." ""
+  else add 2 FAIL sandbox "App sandboxes" "Off. A bad website or Flash game could reach your files." sandbox; fi
+
+  al=$(kreadconfig6 --file kscreenlockerrc --group Daemon --key Autolock 2>/dev/null)
+  if [ "$al" != false ]; then
+    add 1 PASS screenlock "Screen lock" "The screen locks itself when you step away." ""
+  else add 1 FAIL screenlock "Screen lock" "Off. Anyone could use the computer while you're away." screenlock; fi
+
+  if is_live; then
+    add 2 PASS disk "Your files on this computer" "Live USB: nothing is kept after you shut down." ""
+  elif lsblk -rno TYPE 2>/dev/null | grep -qx crypt; then
+    add 2 PASS disk "Disk encryption" "Your drive is encrypted. A thief can't read your files." ""
+  else add 2 FAIL disk "Disk encryption" "Not encrypted. A thief could read your files. Reinstall Undertow and tick \"Encrypt system\"." ""; fi
+
+  if resolvectl status 2>/dev/null | grep -q '+DNSOverTLS'; then
+    add 1 PASS dns "Private website lookups" "Your network can't see which websites you look up." ""
+  else add 1 WARN dns "Private website lookups" "Your network's own DNS is in use, so it can see which sites you look up." ""; fi
+
+  if systemctl is-active -q ssh 2>/dev/null; then
+    add 1 FAIL ssh "Remote login" "SSH is on: people on the network can try to log in." ssh
+  else add 1 PASS ssh "Remote login" "Off. Nobody can log in over the network." ""; fi
+
+  if [ -r /etc/firefox-esr/policies/policies.json ] || [ -r /usr/lib/firefox-esr/distribution/policies.json ]; then
+    add 1 PASS browser "Private browser settings" "Firefox blocks trackers, uses HTTPS only and sends no telemetry." ""
+  else add 1 WARN browser "Private browser settings" "Undertow's Firefox settings are missing." ""; fi
+
+  printf 'SCORE\t%s\n' $(( got * 100 / total ))
+}
+
+integrity() {
+  base=/usr/share/veil/integrity-baseline     # "sha256  path" for Debian files Undertow itself changed
+  man=/usr/share/veil/integrity-manifest      # "sha256  path" for Undertow's own files
+  ign=/usr/share/veil/integrity-missing       # files already absent in the shipped image
+  bad=0; n=0
+  if command -v debsums >/dev/null 2>&1; then
+    n=$(ls /var/lib/dpkg/info/*.md5sums 2>/dev/null | wc -l)
+    tmp=$(mktemp); debsums -c 2>"$tmp.err" > "$tmp" || true
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      want=$(awk -v p="$f" '{ h = $1; sub(/^[0-9a-f]+  /, ""); if ($0 == p) { print h; exit } }' "$base" 2>/dev/null)
+      if [ -n "$want" ]; then
+        have=$(sha256sum "$f" 2>/dev/null | cut -d' ' -f1)
+        [ "$have" = "$want" ] && continue
+        row BAD "$f" "Changed since Undertow shipped it" "" ""
+      else
+        pkg=$(dpkg -S "$f" 2>/dev/null | cut -d: -f1 | head -n1)
+        row BAD "$f" "Different from Debian's original${pkg:+ (package $pkg)}" "" ""
+      fi
+      bad=$((bad + 1))
+    done < "$tmp"
+    sed -n 's/^debsums: missing file \(.*\) (from \(.*\) package)$/\1\t\2/p' "$tmp.err" | while IFS="$(printf '\t')" read -r f p; do
+      case "$f" in /usr/share/doc/*|/usr/share/man/*|/usr/share/locale/*|/usr/share/info/*) continue ;; esac
+      grep -qxF "$f" "$ign" 2>/dev/null && continue
+      row BAD "$f" "Missing (from $p)" "" ""
+    done > "$tmp.miss"
+    cat "$tmp.miss"; bad=$((bad + $(wc -l < "$tmp.miss")))
+    rm -f "$tmp" "$tmp.err" "$tmp.miss"
+  else
+    row INFO "" "debsums isn't installed, so Debian's files can't be checked" "" ""
+  fi
+  if [ -r "$man" ]; then
+    sha256sum -c --quiet "$man" 2>/dev/null | sed -n 's/: FAILED.*$//p' > "${TMPDIR:-/tmp}/veil-man.$$"
+    while IFS= read -r f; do row BAD "$f" "Undertow file changed or missing" "" ""; bad=$((bad + 1)); done < "${TMPDIR:-/tmp}/veil-man.$$"
+    rm -f "${TMPDIR:-/tmp}/veil-man.$$"
+    m=$(wc -l < "$man")
+  else m=0; fi
+  if [ "$bad" -eq 0 ]; then
+    row OK "" "All good: $n Debian packages and $m Undertow files are exactly as shipped." "" ""
+  fi
+  printf 'SUMMARY\t%s\n' "$bad"
+}
+
+trust() {
+  f=$(readlink -f "$1" 2>/dev/null); [ -f "$f" ] || { echo "No such file: $1" >&2; exit 1; }
+  name=$(basename "$f"); from=$(dirname "$f")
+  msg="\"$name\" is a program from:\n$from\n\nUndertow blocks programs from the internet and USB sticks from starting, so a bad download can't harm you.\n\nOnly continue if you trust where it came from. It will be kept in your Applications folder."
+  if command -v kdialog >/dev/null 2>&1; then
+    kdialog --title "Undertow Guard: run this program?" --warningcontinuecancel "$msg" --continue-label "Trust and run" || exit 0
+  else
+    printf '%b\nType yes to continue: ' "$msg"; read -r a; [ "$a" = yes ] || exit 0
+  fi
+  mkdir -p "$HOME/Applications"; dest="$HOME/Applications/$name"
+  case "$f" in "$HOME/Applications/"*) dest=$f ;; *) cp -f "$f" "$dest" ;; esac
+  chmod u+x "$dest"
+  case "$from" in "$HOME/Downloads"*) rm -f "$f" ;; esac
+  cd "$HOME/Applications" && exec "$dest"
+}
+
+pk() { # run a root helper; pkexec shows the password box only when one is needed
+  out=$(pkexec "$@" 2>&1); rc=$?
+  [ $rc -eq 126 ] || [ $rc -eq 127 ] && out="Cancelled. Nothing was changed."
+  echo "$out"; return $rc
+}
+
+case "${1:-gui}" in
+  gui|"") exec plasmawindowed org.veil.guard ;;
+  score) score ;;
+  state) echo "downloads=$(yn downloads_active)"; echo "usb=$(yn usb_active)"; echo "sandbox=$(yn sandbox_active)" ;;
+  on|fix)
+    case "${2:-}" in
+      screenlock) kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock true
+                  kwriteconfig6 --file kscreenlockerrc --group Daemon --key Timeout 5; echo "Screen lock is on (after 5 minutes)." ;;
+      downloads|usb|sandbox|firewall|updates|ssh) pk /usr/lib/veil/guard-on "$2" ;;
+      *) echo "Can't switch that on from here: ${2:-}" >&2; exit 2 ;;
+    esac ;;
+  off)
+    case "${2:-}" in
+      screenlock) kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock false; echo "Screen lock is off." ;;
+      downloads|usb|sandbox|firewall|updates|ssh) pk /usr/lib/veil/guard-off "$2" ;;
+      *) echo "Can't switch that off from here: ${2:-}" >&2; exit 2 ;;
+    esac ;;
+  integrity) integrity ;;
+  audit) pk /usr/lib/veil/guard-audit ;;
+  trust) shift; trust "$@" ;;
+  usb) usbguard list-devices --blocked 2>&1 ;;
+  help|-h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

@@ -1,0 +1,15 @@
+[Desktop Entry]
+DefaultProfile=Veil.profile
+
+[KonsoleWindow]
+ShowMenuBarByDefault=false
+RememberWindowSize=true
+
+[MainWindow]
+MenuBar=Disabled
+ToolBarsMovable=Disabled
+
+[TabBar]
+TabBarVisibility=ShowTabBarWhenNeeded
+NewTabButton=true
+CloseTabOnMiddleMouseButton=true

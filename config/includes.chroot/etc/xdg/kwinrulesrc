@@ -1,0 +1,46 @@
+# Undertow: its own apps open through "plasmawindowed"; these rules tell the
+# taskbar which app each window really is, so it shows the right icon and
+# groups the window with that app's pinned button.
+[General]
+count=4
+rules=undertow-shoreline,undertow-lagoon,undertow-guard,undertow-personalize
+
+[undertow-shoreline]
+Description=Undertow: Shoreline window
+wmclass=plasmawindowed
+wmclassmatch=2
+wmclasscomplete=false
+title=Shoreline
+titlematch=1
+desktopfile=org.veil.shoreline
+desktopfilerule=2
+
+[undertow-lagoon]
+Description=Undertow: Lagoon Player window
+wmclass=plasmawindowed
+wmclassmatch=2
+wmclasscomplete=false
+title=Lagoon Player
+titlematch=1
+desktopfile=org.veil.lagoon
+desktopfilerule=2
+
+[undertow-guard]
+Description=Undertow: Undertow Guard window
+wmclass=plasmawindowed
+wmclassmatch=2
+wmclasscomplete=false
+title=Undertow Guard
+titlematch=1
+desktopfile=org.veil.guard
+desktopfilerule=2
+
+[undertow-personalize]
+Description=Undertow: Undertow Personalize window
+wmclass=plasmawindowed
+wmclassmatch=2
+wmclasscomplete=false
+title=Undertow Personalize
+titlematch=1
+desktopfile=org.veil.personalize
+desktopfilerule=2

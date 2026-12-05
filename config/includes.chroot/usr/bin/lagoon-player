@@ -1,0 +1,11 @@
+#!/bin/sh
+# Lagoon Player launcher.
+#   lagoon-player            open the player
+#   lagoon-player song.mp3   open it and play a song
+# Music stops when you close the window.
+lagoon-engine start
+if [ -n "$1" ] && [ -e "$1" ]; then
+  lagoon-engine play "$(readlink -f "$1")"
+fi
+plasmawindowed org.veil.lagoon
+lagoon-engine quit

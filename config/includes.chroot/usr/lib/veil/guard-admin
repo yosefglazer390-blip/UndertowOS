@@ -1,0 +1,72 @@
+#!/bin/sh
+# guard-admin: the root half of Undertow Guard. Called only through
+# /usr/lib/veil/guard-on, guard-off and guard-audit (via pkexec).
+#   guard-admin set KEY on|off      KEY: downloads usb sandbox firewall updates ssh
+#   guard-admin audit               run Lynis and print the score and tips
+set -u
+CONF=/etc/veil/guard.conf
+[ "$(id -u)" = 0 ] || { echo "guard-admin must run as root" >&2; exit 1; }
+
+conf_set() {
+  touch "$CONF"
+  grep -v "^$1=" "$CONF" > "$CONF.tmp" || true
+  echo "$1=$2" >> "$CONF.tmp"; mv "$CONF.tmp" "$CONF"; chmod 644 "$CONF"
+}
+
+usb_release() { # let every USB device work again (used when USB guard is turned off)
+  for f in /sys/bus/usb/devices/usb*/authorized_default; do echo 1 > "$f" 2>/dev/null || true; done
+  for f in /sys/bus/usb/devices/*/authorized; do [ "$(cat "$f")" = 1 ] || echo 1 > "$f" 2>/dev/null || true; done
+}
+
+case "${1:-}" in
+  set)
+    key=${2:-}; val=${3:-}
+    case "$val" in on|off) ;; *) echo "use on or off" >&2; exit 2 ;; esac
+    case "$key" in
+      downloads)
+        conf_set downloads "$val"
+        /usr/lib/veil/guard-downloads "$val"
+        echo "Downloads guard is $val." ;;
+      usb)
+        conf_set usb "$val"
+        if [ "$val" = on ]; then
+          /usr/lib/veil/usbguard-init
+          systemctl enable --now usbguard >/dev/null 2>&1
+          systemctl is-active -q usbguard && echo "USB guard is on. New USB devices will ask before they work." \
+            || { echo "USB guard couldn't start. See: journalctl -u usbguard" >&2; exit 1; }
+        else
+          systemctl disable --now usbguard >/dev/null 2>&1 || true
+          usb_release
+          echo "USB guard is off. All USB devices work without asking."
+        fi ;;
+      sandbox)
+        conf_set sandbox "$val"
+        echo "App sandboxes are $val. Restart Firefox, Lagoon or Flash games to apply." ;;
+      firewall)
+        if [ "$val" = on ]; then systemctl enable --now nftables >/dev/null 2>&1 && echo "Firewall is on."
+        else systemctl disable --now nftables >/dev/null 2>&1; echo "Firewall is off."; fi ;;
+      updates)
+        if [ "$val" = on ]; then
+          printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > /etc/apt/apt.conf.d/20auto-upgrades
+          systemctl enable --now apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 || true
+          echo "Automatic security updates are on."
+        else
+          printf 'APT::Periodic::Update-Package-Lists "0";\nAPT::Periodic::Unattended-Upgrade "0";\n' > /etc/apt/apt.conf.d/20auto-upgrades
+          echo "Automatic security updates are off."
+        fi ;;
+      ssh) # "on" = the protection is on = remote login is switched off
+        if [ "$val" = on ]; then systemctl disable --now ssh >/dev/null 2>&1 || true; echo "Remote login (SSH) is off."
+        else systemctl enable --now ssh >/dev/null 2>&1 && echo "Remote login (SSH) is on."; fi ;;
+      *) echo "unknown protection: $key" >&2; exit 2 ;;
+    esac ;;
+  audit)
+    command -v lynis >/dev/null || { echo "Lynis isn't installed." >&2; exit 1; }
+    lynis audit system --quick --no-colors --quiet >/dev/null 2>&1 || true
+    r=/var/log/lynis-report.dat
+    [ -r "$r" ] || { echo "The audit didn't produce a report." >&2; exit 1; }
+    printf 'INDEX\t%s\n' "$(sed -n 's/^hardening_index=//p' "$r" | tail -n1)"
+    printf 'TESTS\t%s\n' "$(sed -n 's/^lynis_tests_done=//p' "$r" | tail -n1)"
+    sed -n 's/^warning\[\]=//p' "$r" | head -n 15 | awk -F'|' '{printf "WARN\t%s\t%s\n", $1, $2}'
+    sed -n 's/^suggestion\[\]=//p' "$r" | head -n 25 | awk -F'|' '{printf "TIP\t%s\t%s\n", $1, $2}' ;;
+  *) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

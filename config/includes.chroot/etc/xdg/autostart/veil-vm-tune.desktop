@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Undertow VM performance tune
+Exec=/usr/lib/veil/vm-tune
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=0

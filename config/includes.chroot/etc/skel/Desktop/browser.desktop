@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Browser
+Exec=veil-browser %u
+Icon=web-browser
+Terminal=false

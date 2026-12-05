@@ -1,0 +1,47 @@
+# Undertow shell style: sourced from ~/.bashrc
+#   ╭─ Ω user  ~/folder  ● tor
+#   ╰─›
+# The arrow turns coral when the last command failed; "tor" shows during a Private Session.
+
+case $- in *i*) ;; *) return ;; esac
+
+__veil_c() { printf '\[\033[%sm\]' "$1"; }
+
+__veil_prompt() {
+  local status=$?
+  local dim; dim=$(__veil_c "38;2;86;98;112")
+  local orb; orb=$(__veil_c "1;38;2;143;187;232")
+  local usr; usr=$(__veil_c "38;2;163;177;192")
+  local path; path=$(__veil_c "1;38;2;232;237;242")
+  local rst; rst=$(__veil_c "0")
+  local arrow; arrow=$(__veil_c "1;38;2;143;187;232")
+  [ "$status" -ne 0 ] && arrow=$(__veil_c "1;38;2;255;138;122")
+
+  local badge=""
+  if [ -e /run/veil/private-session ]; then
+    badge=" $(__veil_c "38;2;92;255;176")● tor${rst}"
+  fi
+  local venv=""
+  [ -n "$VIRTUAL_ENV" ] && venv=" $(__veil_c "38;2;201;162;255")($(basename "$VIRTUAL_ENV"))${rst}"
+
+  PS1="\n${dim}╭─${rst} ${orb}Ω${rst} ${usr}\u${rst}  ${path}\w${rst}${badge}${venv}\n${dim}╰─${rst}${arrow}›${rst} "
+  # Window/tab title
+  printf '\033]0;%s\007' "${PWD/#$HOME/\~}"
+}
+
+PROMPT_COMMAND="__veil_prompt${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+
+# Friendly defaults
+alias ls='ls --color=auto --group-directories-first'
+alias ll='ls -lh'
+alias la='ls -lAh'
+alias grep='grep --color=auto'
+alias ..='cd ..'
+export LESS='-R'
+
+# Welcome banner once per Konsole window (turn off: veil-settings terminal-banner off)
+if [ -n "$KONSOLE_VERSION" ] && [ "${SHLVL:-1}" -le 1 ] && [ -z "$VEIL_HELLO_SHOWN" ] \
+   && [ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/veil/hello-off" ] && command -v veil-hello >/dev/null; then
+  export VEIL_HELLO_SHOWN=1
+  veil-hello
+fi

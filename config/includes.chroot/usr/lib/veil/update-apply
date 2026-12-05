@@ -1,0 +1,70 @@
+#!/bin/sh
+# update-apply BUNDLE SIG    (root, via pkexec from undertow-update)
+# update-apply --rollback
+# Verifies Undertow's signature, backs up every file it will replace, installs
+# the new files and any new packages, and re-runs Undertow's setup steps.
+set -u
+KEYRING=/usr/share/veil/undertow-update.gpg
+STATE=/var/lib/undertow
+LOG=/var/log/undertow-update.log
+[ "$(id -u)" = 0 ] || { echo "update-apply must run as root" >&2; exit 1; }
+mkdir -p "$STATE/backups"
+# everything below is also written to the log
+if [ -z "${UA_INNER:-}" ]; then
+  rcf=$(mktemp)
+  { UA_INNER=1 sh "$0" "$@"; echo $? > "$rcf"; } 2>&1 | tee -a "$LOG"
+  rc=$(cat "$rcf"); rm -f "$rcf"; exit "$rc"
+fi
+say() { echo "STEP $*"; }
+
+if [ "${1:-}" = "--rollback" ]; then
+  last=$(ls -t "$STATE"/backups/before-*.tar.gz 2>/dev/null | head -n1)
+  [ -n "$last" ] || { echo "There's no update to undo."; exit 1; }
+  v=${last##*/before-}; v=${v%.tar.gz}
+  say "Undoing the update to $v"
+  tar -C / -xzf "$last"
+  [ -f "$STATE/backups/new-files-$v.txt" ] && while IFS= read -r f; do rm -f "/$f"; done < "$STATE/backups/new-files-$v.txt"
+  mv "$last" "$last.undone"
+  echo "DONE Rolled back. Restart to finish."
+  exit 0
+fi
+
+BUNDLE="${1:?bundle}"; SIG="${2:?signature}"
+say "Checking Undertow's signature"
+gpgv --keyring "$KEYRING" "$SIG" "$BUNDLE" >/dev/null 2>&1 || { echo "FAILED This update isn't signed by Undertow. Nothing was changed."; exit 1; }
+W="$STATE/staging"; rm -rf "$W"; mkdir -p "$W"
+tar -C "$W" -xJf "$BUNDLE" || { echo "FAILED The update couldn't be unpacked."; exit 1; }
+D=$(ls -d "$W"/undertow-update-* | head -n1)
+V=$(cat "$D/VERSION")
+CUR=$( . /etc/os-release; echo "${VERSION_ID:-0}" )
+if [ "$V" = "$CUR" ] || [ "$(printf '%s\n%s\n' "$V" "$CUR" | sort -V | tail -n1)" != "$V" ]; then
+  [ -n "${UNDERTOW_UPDATE_FORCE:-}" ] || { echo "FAILED $V isn't newer than $CUR. Nothing was changed."; exit 1; }
+fi
+
+say "Saving a backup of the files this update replaces"
+( cd "$D/files" && find . \( -type f -o -type l \) | sed 's|^\./||' ) > "$W/all.txt"
+: > "$W/existing.txt"; : > "$STATE/backups/new-files-$V.txt"
+while IFS= read -r f; do if [ -e "/$f" ] || [ -L "/$f" ]; then echo "$f"; else echo "$f" >> "$STATE/backups/new-files-$V.txt"; fi; done < "$W/all.txt" > "$W/existing.txt"
+echo etc/os-release >> "$W/existing.txt"
+tar -C / -czf "$STATE/backups/before-$V.tar.gz" -T "$W/existing.txt" 2>/dev/null || true
+
+say "Installing Undertow $V"
+cp -a "$D/files/." / || { echo "FAILED Copying the new files failed; undo with: undertow-update rollback"; exit 1; }
+
+missing=""
+while IFS= read -r p; do [ -n "$p" ] && ! dpkg -s "$p" >/dev/null 2>&1 && missing="$missing $p"; done < "$D/packages.txt"
+if [ -n "$missing" ]; then
+  say "Adding new software:$missing"
+  apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $missing \
+    || echo "Note: some new software couldn't be installed now (offline?). It'll be tried at the next update."
+fi
+
+say "Setting things up"
+for h in "$D"/hooks/*.hook.chroot; do
+  echo "  $(basename "$h")"
+  sh "$h" >/dev/null 2>&1 || echo "  (note: $(basename "$h") reported a problem; carrying on)"
+done
+systemctl daemon-reload 2>/dev/null || true
+rm -rf "$W"
+ls -t "$STATE"/backups/before-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f   # keep the last 3 backups
+echo "DONE Undertow $V is installed. Restart to finish."

@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "",
+        "Description": "Undertow: graphite glass, glossy tiles and blue light streaks",
+        "Id": "org.veil.graphite",
+        "License": "GPL-3.0-or-later",
+        "Name": "Undertow Graphite",
+        "Version": "0.1"
+    },
+    "X-Plasma-APIVersion": "2"
+}

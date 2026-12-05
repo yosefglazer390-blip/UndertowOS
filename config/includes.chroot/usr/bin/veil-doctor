@@ -1,0 +1,52 @@
+#!/bin/sh
+# veil-doctor: quick network health report. Paste the output when asking for help.
+line() { printf '\n== %s\n' "$1"; }
+
+line "Undertow"
+grep PRETTY_NAME /etc/os-release
+veil-privacy status 2>/dev/null
+cat /run/veil/netcheck 2>/dev/null
+
+line "Network devices (NetworkManager)"
+nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device 2>&1 | head
+
+line "IP addresses and default route"
+ip -brief address 2>&1 | grep -v '^lo'
+ip route show default 2>&1
+
+line "DNS (systemd-resolved)"
+ls -l /etc/resolv.conf
+systemctl is-active systemd-resolved
+resolvectl status 2>&1 | grep -E 'Current DNS|DNS Servers|DNSOverTLS|Protocols' | head
+
+line "Name lookups"
+for h in debian.org torproject.org youtube.com; do
+  if getent ahosts "$h" >/dev/null 2>&1; then echo "OK   $h"; else echo "FAIL $h"; fi
+done
+
+line "Reaching the internet"
+if curl -fsS --max-time 10 -o /dev/null https://deb.debian.org/; then echo "OK   https://deb.debian.org"; else echo "FAIL https://deb.debian.org"; fi
+if curl -fsS --max-time 10 -o /dev/null https://www.torproject.org/; then echo "OK   https://www.torproject.org"; else echo "FAIL https://www.torproject.org"; fi
+
+line "Firewall tables"
+sudo -n nft list tables 2>/dev/null || echo "(run with sudo to show firewall tables)"
+
+line "Undertow Guard"
+veil-guard state 2>&1
+systemctl is-active usbguard 2>&1 | sed 's/^/usbguard: /'
+findmnt -n -o TARGET,OPTIONS -M "$HOME/Downloads" 2>/dev/null || echo "Downloads: not guarded"
+command -v firejail >/dev/null && echo "firejail: $(firejail --version 2>/dev/null | head -n1)" || echo "firejail: missing"
+log="${XDG_CACHE_HOME:-$HOME/.cache}/veil/sandbox.log"
+[ -s "$log" ] && { echo "Sandbox problems (apps ran without a sandbox):"; tail -n 5 "$log"; } || echo "Sandboxes: no problems logged"
+
+line "Shoreline"
+shoreline api '{"cmd":"state"}' 2>/dev/null | python3 -c 'import json,sys
+try:
+    s=json.load(sys.stdin); m=s["me"]
+    print("mode:", m["mode"], "| Tor ready:", m["tor"]["ready"], "(%s%%)" % m["tor"]["progress"], "| contacts:", len(s["contacts"]), "| waiting to send:", s["outbox"])
+    print("my ID:", m["id"] or "(not yet)")
+    if m["tor"].get("error"): print("Tor says:", m["tor"]["error"])
+    for c in s["contacts"]:
+        print(" -", c["name"], "online" if c["online"] else ("waiting for them to accept" if c["waiting"] else "offline"), ("| last problem: " + c["error"]) if c.get("error") else "")
+    for r in s["requests"]: print(" - request from", r["name"])
+except Exception: print("not running (open Shoreline to sign in)")'

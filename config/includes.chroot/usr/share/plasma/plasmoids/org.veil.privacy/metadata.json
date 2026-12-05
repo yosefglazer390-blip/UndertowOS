@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "System Information",
+        "Description": "Shows how private you are and lets you change it",
+        "Icon": "security-high",
+        "Id": "org.veil.privacy",
+        "License": "GPL-3.0-or-later",
+        "Name": "Privacy",
+        "Version": "0.4"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Make the Undertow Plymouth theme the boot splash and refresh caches.
+set -e
+
+if command -v plymouth-set-default-theme >/dev/null 2>&1; then
+  plymouth-set-default-theme veil
+fi
+
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -f -t /usr/share/icons/VeilGraphite || true
+fi
+
+update-initramfs -u -k all || true

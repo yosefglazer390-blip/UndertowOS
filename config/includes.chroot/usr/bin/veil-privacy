@@ -1,0 +1,48 @@
+#!/bin/sh
+# veil-privacy: show or change Undertow's privacy level.
+#
+#   veil-privacy status            mode=everyday|private|session live=0|1 tor=on|off|starting
+#   veil-privacy set everyday      Browser opens Firefox (hardened, tracker blocking)
+#   veil-privacy set private       Browser opens Tor Browser
+#   veil-privacy session           start a Tails-style Private Session (USB only, asks once)
+set -e
+
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/veil"
+MODEFILE="$CONF/mode"
+
+live=0; [ -d /run/live/medium ] && live=1
+
+current_mode() {
+  if [ -e /run/veil/private-session ]; then echo session; return; fi
+  m=$(cat "$MODEFILE" 2>/dev/null || true)
+  case "$m" in private) echo private ;; *) echo everyday ;; esac
+}
+
+tor_state() {
+  if ! systemctl is-active --quiet veil-tor.service 2>/dev/null; then echo off; return; fi
+  if [ -e /run/veil/tor-ready ]; then echo on; else echo starting; fi
+}
+
+case "${1:-status}" in
+  status)
+    echo "mode=$(current_mode) live=$live tor=$(tor_state)"
+    ;;
+  set)
+    if [ "$(current_mode)" = session ]; then
+      echo "A Private Session is running; it ends when you shut down." >&2; exit 3
+    fi
+    case "$2" in
+      everyday|private) mkdir -p "$CONF"; echo "$2" > "$MODEFILE"; echo "mode=$2" ;;
+      *) echo "usage: veil-privacy set everyday|private" >&2; exit 2 ;;
+    esac
+    ;;
+  session)
+    if [ "$live" -ne 1 ]; then
+      echo "Private Session needs Undertow running from the USB stick." >&2; exit 2
+    fi
+    exec pkexec /usr/lib/veil/private-session
+    ;;
+  *)
+    echo "usage: veil-privacy status | set everyday|private | session" >&2; exit 2
+    ;;
+esac

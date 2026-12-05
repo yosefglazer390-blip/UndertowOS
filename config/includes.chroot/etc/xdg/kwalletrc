@@ -1,0 +1,10 @@
+# Undertow: KDE Wallet is off by default.
+# It caused confusing "no keys suitable for encryption" prompts whenever the
+# network reconnected (e.g. starting a Private Session). Wi-Fi passwords are
+# instead saved by NetworkManager in root-only system files, protected by disk
+# encryption on installed systems. Turn it back on in System Settings → KDE Wallet.
+[Wallet]
+Enabled=false
+First Use=false
+Close When Idle=true
+Use One Wallet=true

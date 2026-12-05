@@ -1,0 +1,20 @@
+#!/bin/sh
+# veil-sandbox NAME COMMAND...   run COMMAND in Undertow's sandbox NAME (firefox, mpv, ruffle)
+# If App sandboxes are off in Undertow Guard, or the sandbox can't start, the app
+# just runs normally, so nothing ever stops working.
+name=${1:?usage: veil-sandbox NAME COMMAND...}; shift
+prof=/etc/firejail/veil-$name.profile
+log="${XDG_CACHE_HOME:-$HOME/.cache}/veil/sandbox.log"
+mkdir -p "$(dirname "$log")"
+if ! grep -q '^sandbox=off' /etc/veil/guard.conf 2>/dev/null && [ -z "${VEIL_NO_SANDBOX:-}" ] \
+   && command -v firejail >/dev/null 2>&1 && [ -r "$prof" ]; then
+  t0=$(date +%s)
+  firejail --quiet --profile="$prof" "$@"; rc=$?
+  # A sandbox that fails to start exits at once with an error: run the app normally instead.
+  if [ "$rc" -ne 0 ] && [ $(( $(date +%s) - t0 )) -lt 3 ]; then
+    echo "$(date '+%F %T') $name: sandbox failed (exit $rc), ran without it" >> "$log"
+    exec "$@"
+  fi
+  exit "$rc"
+fi
+exec "$@"

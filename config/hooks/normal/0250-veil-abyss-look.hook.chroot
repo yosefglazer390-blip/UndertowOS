@@ -1,0 +1,19 @@
+#!/bin/sh
+# Undertow Abyss global theme: Graphite's layout and splash, Abyss's colours,
+# panel glass, window frames, app style and wallpaper.
+set -e
+S=/usr/share/plasma/look-and-feel/org.veil.graphite
+D=/usr/share/plasma/look-and-feel/org.veil.abyss
+rm -rf "$D"; cp -a "$S" "$D"
+sed -i -e 's/"Id": "org.veil.graphite"/"Id": "org.veil.abyss"/' \
+       -e 's/"Name": "Undertow Graphite"/"Name": "Undertow Abyss"/' \
+       -e 's/"Description": "[^"]*"/"Description": "Undertow: true black glass, glossy Aero highlights and cyan and violet light"/' "$D/metadata.json"
+sed -i -e 's/^ColorScheme=VeilGraphite$/ColorScheme=VeilAbyss/' \
+       -e 's/^name=veil-graphite$/name=veil-abyss/' \
+       -e 's/__aurorae__svg__VeilGraphite/__aurorae__svg__VeilAbyss/' \
+       -e 's/^Theme=org.veil.graphite$/Theme=org.veil.abyss/' \
+       -e 's/^Image=VeilSlate$/Image=VeilNeonCurrent/' "$D/contents/defaults"
+W=/usr/share/wallpapers/VeilNeonCurrent/contents
+[ -f "$W/screenshot.png" ] && cp "$W/screenshot.png" "$D/contents/previews/preview.png"
+[ -f "$W/images/1920x1080.jpg" ] && cp "$W/images/1920x1080.jpg" "$D/contents/previews/fullscreenpreview.jpg"
+grep -q VeilAbyss "$D/contents/defaults" && echo "Undertow Abyss global theme ready"

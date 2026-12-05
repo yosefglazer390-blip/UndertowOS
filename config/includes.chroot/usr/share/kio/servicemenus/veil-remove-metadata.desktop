@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=image/jpeg;image/png;image/webp;image/tiff;image/heic;application/pdf;audio/mpeg;audio/flac;audio/ogg;video/mp4;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.oasis.opendocument.text;
+Actions=veilRemoveMetadata;
+X-KDE-Priority=TopLevel
+
+[Desktop Action veilRemoveMetadata]
+Name=Remove hidden info (location, camera, author)
+Icon=edit-clear
+Exec=veil-clean-metadata %F

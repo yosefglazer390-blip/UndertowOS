@@ -1,0 +1,8 @@
+// Let the person at the keyboard start a Private Session without a password.
+// Safe because /usr/lib/veil/private-session refuses to run unless Undertow is
+// booted from the USB stick, and it can only make the system MORE locked down.
+polkit.addRule(function (action, subject) {
+    if (action.id === "org.veil.private-session" && subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

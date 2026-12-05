@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "Application Launchers",
+        "Description": "Undertow's glass start menu",
+        "Icon": "veil-orb",
+        "Id": "org.veil.launcher",
+        "License": "GPL-3.0-or-later",
+        "Name": "Undertow Start",
+        "Version": "0.5"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-Provides": ["org.kde.plasma.launchermenu"]
+}

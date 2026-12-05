@@ -1,0 +1,25 @@
+#!/bin/sh
+# veil-flash: play Flash games and movies (.swf) with Ruffle.
+#   veil-flash               open Ruffle (pick a file, or paste a link)
+#   veil-flash game.swf      play a file
+# Uses the Ruffle built into Undertow; if it's missing, offers to install it from Flathub.
+GAMES="$HOME/Games/Flash"
+
+if command -v ruffle >/dev/null 2>&1; then
+  if [ $# -eq 0 ] && [ -d "$GAMES" ]; then cd "$GAMES"; fi
+  exec veil-sandbox ruffle ruffle "$@"
+fi
+
+if flatpak info rs.ruffle.Ruffle >/dev/null 2>&1; then
+  exec flatpak run rs.ruffle.Ruffle "$@"
+fi
+
+if command -v kdialog >/dev/null 2>&1; then
+  kdialog --title "Flash Player" --yesno "Ruffle (the Flash player) isn't installed yet.\n\nInstall it now from Flathub? This needs internet and can take a few minutes." || exit 0
+  kdialog --title "Flash Player" --passivepopup "Installing Ruffle… it will open when ready." 10 &
+fi
+if flatpak install --user --noninteractive -y flathub rs.ruffle.Ruffle; then
+  exec flatpak run rs.ruffle.Ruffle "$@"
+fi
+command -v kdialog >/dev/null 2>&1 && kdialog --title "Flash Player" --error "Couldn't install Ruffle. Check your internet connection and try again."
+exit 1

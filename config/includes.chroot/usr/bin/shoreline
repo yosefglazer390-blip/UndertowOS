@@ -1,0 +1,32 @@
+#!/bin/sh
+# shoreline: Undertow's peer-to-peer messenger (Coves = one-on-one, Tidepools = groups).
+#   shoreline              open Shoreline
+#   shoreline start        sign in (start the background part)
+#   shoreline stop         sign out
+#   shoreline id           print your Shoreline ID
+#   shoreline panic        hide every chat, mute and lock the screen (Ctrl+Shift+Space)
+#   shoreline api JSON     talk to the background part (used by the app)
+RUN="${XDG_RUNTIME_DIR:-/tmp/shoreline-$(id -u)}/shoreline"
+SOCK="$RUN/api.sock"
+LOGDIR="${XDG_CACHE_HOME:-$HOME/.cache}/shoreline"
+
+alive() { [ -S "$SOCK" ] && printf '{"cmd":"state"}\n' | socat -t 2 - "UNIX-CONNECT:$SOCK" >/dev/null 2>&1; }
+start() {
+  alive && return 0
+  mkdir -p "$LOGDIR"
+  setsid /usr/lib/veil/shoreline/shoreline-daemon >> "$LOGDIR/daemon.log" 2>&1 < /dev/null &
+  for i in $(seq 1 50); do alive && return 0; sleep 0.1; done
+  echo "Shoreline didn't start. See $LOGDIR/daemon.log" >&2; return 1
+}
+api() { start >/dev/null || exit 1; printf '%s\n' "$1" | socat -t 5 - "UNIX-CONNECT:$SOCK"; }
+
+case "${1:-open}" in
+  open) start; exec plasmawindowed org.veil.shoreline ;;
+  start) start ;;
+  stop) alive && printf '{"cmd":"quit"}\n' | socat -t 2 - "UNIX-CONNECT:$SOCK" >/dev/null; echo "Signed out of Shoreline." ;;
+  id) api '{"cmd":"state"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["me"]["id"] or "Still connecting to Tor, try again in a moment.")' ;;
+  panic) alive && printf '{"cmd":"panic"}\n' | socat -t 2 - "UNIX-CONNECT:$SOCK" >/dev/null
+         pkill -f "plasmawindowed org.veil.shoreline" 2>/dev/null; loginctl lock-session 2>/dev/null; true ;;
+  api) shift; api "$1" ;;
+  *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//' ;;
+esac

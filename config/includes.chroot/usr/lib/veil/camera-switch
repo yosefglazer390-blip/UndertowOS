@@ -1,0 +1,15 @@
+#!/bin/sh
+# Root helper for veil-devices: load or unload the webcam driver.
+set -e
+case "$1" in
+  off)
+    if ! modprobe -r uvcvideo 2>/dev/null; then
+      echo "The camera is in use. Close the app using it, then try again." >&2
+      exit 1
+    fi
+    echo "camera=off" ;;
+  on)
+    modprobe uvcvideo 2>/dev/null || true
+    echo "camera=on" ;;
+  *) echo "usage: camera-switch on|off" >&2; exit 2 ;;
+esac

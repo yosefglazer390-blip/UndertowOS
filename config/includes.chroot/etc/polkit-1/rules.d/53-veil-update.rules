@@ -1,0 +1,8 @@
+// Undertow updates: the person at the computer may install them without a password.
+// It's safe because update-apply only accepts updates signed with Undertow's key,
+// and never an older version than the one installed.
+polkit.addRule(function (action, subject) {
+    if (action.id === "org.veil.update" && subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

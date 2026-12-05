@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=App Store
+Exec=plasma-discover
+Icon=system-software-install
+Terminal=false

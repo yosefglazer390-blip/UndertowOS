@@ -1,0 +1,13 @@
+[Default Applications]
+application/x-shockwave-flash=org.veil.flash.desktop
+application/vnd.adobe.flash.movie=org.veil.flash.desktop
+audio/mpeg=org.veil.lagoon.desktop
+audio/ogg=org.veil.lagoon.desktop
+audio/flac=org.veil.lagoon.desktop
+audio/x-flac=org.veil.lagoon.desktop
+audio/mp4=org.veil.lagoon.desktop
+audio/x-wav=org.veil.lagoon.desktop
+audio/opus=org.veil.lagoon.desktop
+text/html=org.veil.browser.desktop
+x-scheme-handler/http=org.veil.browser.desktop
+x-scheme-handler/https=org.veil.browser.desktop

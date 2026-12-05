@@ -1,0 +1,11 @@
+#!/bin/sh
+# veil-clean-metadata FILE...: make clean copies of files without hidden
+# metadata (GPS location, camera model, author names, edit history).
+# Uses mat2. Originals are kept; the clean copy is named "name.cleaned.ext".
+ok=0; fail=0
+for f in "$@"; do
+  if mat2 "$f" >/dev/null 2>&1; then ok=$((ok + 1)); else fail=$((fail + 1)); fi
+done
+msg="Made $ok clean cop$( [ "$ok" -eq 1 ] && echo y || echo ies ) next to the original$( [ "$ok" -eq 1 ] || echo s ). Share the .cleaned files."
+[ "$fail" -gt 0 ] && msg="$msg $fail file(s) couldn't be cleaned (unsupported type)."
+if command -v kdialog >/dev/null 2>&1; then kdialog --title "Remove hidden info" --passivepopup "$msg" 8; else echo "$msg"; fi

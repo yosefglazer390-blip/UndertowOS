@@ -1,0 +1,10 @@
+[Unit]
+Description=Undertow: refresh tracker and ad blocklist
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/run/veil/private-session
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/veil/update-blocklist fetch
+Nice=10

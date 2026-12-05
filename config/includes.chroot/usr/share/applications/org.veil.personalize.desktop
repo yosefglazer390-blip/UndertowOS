@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Personalize
+GenericName=Undertow look & sound
+Comment=Accent colour, wallpaper, glass, taskbar, sounds and startup music
+Exec=veil-personalize
+Icon=preferences-desktop
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=theme;colour;color;wallpaper;background;sound;music;taskbar;customize;customise;

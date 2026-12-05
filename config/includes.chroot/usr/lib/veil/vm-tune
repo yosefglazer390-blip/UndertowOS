@@ -1,0 +1,34 @@
+#!/bin/sh
+# Make Undertow smoother inside virtual machines (VirtualBox, VMware, QEMU...).
+# VMs usually have slow or software graphics, so blur and long animations stutter.
+# Runs once per user at login; on real hardware it does nothing.
+command -v systemd-detect-virt >/dev/null 2>&1 || exit 0
+systemd-detect-virt --vm -q || exit 0
+
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}"
+STAMP="$CONF/veil/vm-tuned"
+[ -e "$STAMP" ] && exit 0
+mkdir -p "$CONF/veil"
+
+# ini_set FILE GROUP KEY VALUE  (small KConfig writer, no extra tools needed)
+ini_set() {
+  f="$CONF/$1"; touch "$f"
+  awk -v g="[$2]" -v k="$3" -v v="$4" '
+    BEGIN { done = 0; in_g = 0 }
+    /^\[/ { if (in_g && !done) { print k "=" v; done = 1 } in_g = ($0 == g) }
+    in_g && index($0, k "=") == 1 { if (!done) { print k "=" v; done = 1 } next }
+    { print }
+    END { if (!done) { if (!in_g) print g; print k "=" v } }
+  ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+}
+
+ini_set kwinrc Plugins blurEnabled false
+ini_set kwinrc Plugins contrastEnabled false
+ini_set kwinrc Plugins slidingpopupsEnabled false
+ini_set kdeglobals KDE AnimationDurationFactor 0.35
+ini_set plasmarc Units longDuration 80
+# Glass terminal is hard to read without blur, so use the solid one in VMs
+ini_set konsolerc "Desktop Entry" DefaultProfile "Veil Solid.profile"
+
+touch "$STAMP"
+dbus-send --session --type=method_call --dest=org.kde.KWin /KWin org.kde.KWin.reconfigure 2>/dev/null || true

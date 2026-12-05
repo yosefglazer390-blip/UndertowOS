@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Undertow live installer shortcut
+Exec=/usr/lib/veil/live-installer-shortcut
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=1

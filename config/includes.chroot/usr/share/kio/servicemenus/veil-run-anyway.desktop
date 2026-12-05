@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=application/x-executable;application/x-pie-executable;application/x-sharedlib;application/vnd.appimage;application/x-iso9660-appimage;application/x-shellscript;
+Actions=veilRunAnyway;
+X-KDE-Priority=TopLevel
+
+[Desktop Action veilRunAnyway]
+Name=Run anyway (I trust this program)
+Icon=security-medium
+Exec=veil-guard trust %f

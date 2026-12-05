@@ -1,0 +1,12 @@
+[Unit]
+Description=Undertow Guard: allow the USB devices plugged in at startup
+Before=usbguard.service
+After=local-fs.target systemd-udev-settle.service systemd-udev-trigger.service
+ConditionKernelCommandLine=!veil.usbguard=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/veil/usbguard-init
+
+[Install]
+WantedBy=usbguard.service

@@ -1,0 +1,108 @@
+# Undertow: lightweight KDE Plasma 6 desktop on Debian 13.
+# Recommends are OFF (see auto/config), so everything needed is listed here.
+
+# --- Live system essentials ---
+user-setup
+sudo
+locales
+console-setup
+keyboard-configuration
+dbus-user-session
+zram-tools
+
+# --- Plasma core (minimal) ---
+plasma-desktop
+plasma-workspace
+kwin-wayland
+xwayland
+qt6-wayland
+sddm
+systemsettings
+kscreen
+powerdevil
+plasma-nm
+plasma-pa
+kde-cli-tools
+kio-extras
+polkit-kde-agent-1
+xdg-desktop-portal-kde
+breeze
+breeze-cursor-theme
+breeze-icon-theme
+
+# --- Undertow look ---
+qt-style-kvantum
+qt-style-kvantum-themes
+plymouth
+plymouth-themes
+plymouth-label
+
+# --- Everyday protection ---
+nftables
+systemd-resolved
+apparmor
+apparmor-profiles
+curl
+webext-ublock-origin-firefox
+
+unattended-upgrades
+mat2
+keepassxc
+# Undertow Guard: USB guard, app sandboxes, system-file check, security audit
+usbguard
+firejail
+firejail-profiles
+debsums
+lynis
+
+# --- Tor (Private mode + Private Session) ---
+tor
+pkexec
+# Tor Browser itself is downloaded + signature-checked on first use (veil-torbrowser)
+gpgv
+xz-utils
+kdialog
+
+# --- Hardware services ---
+network-manager
+wpasupplicant
+pipewire-audio
+# Shoreline messenger: identity keys, QR codes, pop-ups, sounds
+python3-cryptography
+python3-qrcode
+libnotify-bin
+pipewire-bin
+wireplumber
+udisks2
+upower
+
+# --- Fonts (core set only, not every script) ---
+fonts-noto-core
+fonts-noto-mono
+
+# --- Desktop widgets (clock, weather, photo frame on the desktop) ---
+plasma-widgets-addons
+
+# --- Flash games (Ruffle desktop player needs GPU drivers) ---
+mesa-vulkan-drivers
+libvulkan1
+libgl1-mesa-dri
+libegl1
+
+# --- Everyday apps, picked for low memory use ---
+# (Lagoon Player, Undertow's music app, is installed by hook 0050 + includes)
+dolphin
+konsole
+kwrite
+gwenview
+mpv
+# Lagoon Player engine: talks to mpv over its socket, reads tags and album art
+socat
+ffmpeg
+ark
+kcalc
+kde-spectacle
+firefox-esr
+plasma-discover
+plasma-discover-backend-flatpak
+flatpak

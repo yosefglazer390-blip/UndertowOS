@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Flash Player
+GenericName=Flash games & movies
+Comment=Play .swf Flash games safely with Ruffle
+Exec=veil-flash %f
+Icon=veil-flash
+Terminal=false
+Categories=Game;AudioVideo;Player;
+MimeType=application/x-shockwave-flash;application/vnd.adobe.flash.movie;
+Keywords=flash;swf;games;ruffle;emulator;

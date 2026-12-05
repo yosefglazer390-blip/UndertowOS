@@ -1,0 +1,32 @@
+#!/bin/sh
+# veil-hello: the Undertow terminal welcome banner (Ω logo + system and privacy info).
+E=$(printf '\033')
+c() { printf '%s[%sm' "$E" "$1"; }
+R=$(c 0)
+B1=$(c "38;2;185;214;245"); B2=$(c "38;2;143;187;232"); B3=$(c "38;2;74;144;217"); B4=$(c "38;2;47;100;160")
+L=$(c "38;2;163;177;192"); V=$(c "1;38;2;232;237;242"); G=$(c "38;2;92;255;176"); Y=$(c "38;2;255;209;102")
+
+name=$(sed -n 's/^PRETTY_NAME="\(.*\)"/\1/p' /etc/os-release 2>/dev/null)
+kern=$(uname -r)
+up=$(uptime -p 2>/dev/null | sed 's/^up //')
+mem=$(free -h 2>/dev/null | awk '/^Mem:/ {print $3 " / " $2}')
+disk=$(df -h "$HOME" 2>/dev/null | awk 'NR==2 {print $3 " / " $2}')
+mode=$(veil-privacy status 2>/dev/null | sed -n 's/.*mode=\([a-z]*\).*/\1/p')
+tor=$(veil-privacy status 2>/dev/null | sed -n 's/.*tor=\([a-z]*\).*/\1/p')
+case "$mode" in
+  session) priv="${G}Private Session${R} ${L}(Tor: ${tor})${R}" ;;
+  private) priv="${G}Private${R} ${L}(Browser uses Tor)${R}" ;;
+  *)       priv="${G}Everyday${R} ${L}(trackers blocked, encrypted DNS)${R}" ;;
+esac
+[ -d /run/live/medium ] && live="${Y}live USB${R}" || live="${L}installed${R}"
+
+printf '\n'
+printf '   %s  ▄▄█████▄▄  %s   %s%s%s\n'            "$B1" "$R" "$V" "${name:-Undertow}" "$R"
+printf '   %s▄██▀     ▀██▄%s   %sprivacy%s  %s\n'   "$B2" "$R" "$L" "$R" "$priv"
+printf '   %s██         ██%s   %srunning%s  %s\n'   "$B2" "$R" "$L" "$R" "$live"
+printf '   %s▀██▄     ▄██▀%s   %skernel %s  %s\n'   "$B3" "$R" "$L" "$R" "$kern"
+printf '   %s ▄▄██   ██▄▄ %s   %suptime %s  %s\n'   "$B3" "$R" "$L" "$R" "${up:-just now}"
+printf '   %s▀▀▀▀▀   ▀▀▀▀▀%s   %smemory %s  %s\n'   "$B4" "$R" "$L" "$R" "${mem:-?}"
+printf '                   %sdisk   %s  %s\n'       "$L" "$R" "${disk:-?}"
+printf '\n   %stips:%s %sveil-settings help%s · %sveil-privacy status%s · %sveil-doctor%s\n' \
+  "$L" "$R" "$B2" "$R" "$B2" "$R" "$B2" "$R"

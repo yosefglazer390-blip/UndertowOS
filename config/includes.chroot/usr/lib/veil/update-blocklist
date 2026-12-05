@@ -1,0 +1,46 @@
+#!/bin/sh
+# Undertow tracker/ad/malware blocklist (Everyday protection).
+# Blocked names resolve to 0.0.0.0 through /etc/hosts, which systemd-resolved reads.
+#
+#   update-blocklist fetch   download a fresh list to /etc/veil/blocklist.hosts, then apply
+#   update-blocklist apply   rebuild /etc/hosts = your own entries + the blocklist
+#
+# Source: StevenBlack unified hosts (ads + malware). Fetched at build time and weekly.
+set -e
+
+URL="https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+LIST=/etc/veil/blocklist.hosts
+MARK="# --- Undertow blocklist below this line (edit /etc/veil/blocklist.hosts, not here) ---"
+
+apply() {
+  [ -f "$LIST" ] || { echo "update-blocklist: no list yet"; return 0; }
+  # Keep everything above our marker (the system's and your own entries)
+  awk -v m="$MARK" '$0 == m { exit } { print }' /etc/hosts > /etc/hosts.veil-new
+  { echo "$MARK"; cat "$LIST"; } >> /etc/hosts.veil-new
+  chmod 644 /etc/hosts.veil-new
+  mv /etc/hosts.veil-new /etc/hosts
+}
+
+fetch() {
+  TMP=$(mktemp)
+  trap 'rm -f "$TMP" "$TMP.list"' EXIT
+  if ! curl -fsSL --max-time 90 --retry 2 "$URL" -o "$TMP"; then
+    echo "update-blocklist: download failed; keeping the current list" >&2
+    return 0
+  fi
+  grep -E '^0\.0\.0\.0[[:space:]]+[A-Za-z0-9._-]+$' "$TMP" | grep -v '[[:space:]]0\.0\.0\.0$' > "$TMP.list" || true
+  COUNT=$(wc -l < "$TMP.list")
+  if [ "$COUNT" -lt 10000 ]; then
+    echo "update-blocklist: only $COUNT entries, looks wrong; keeping the current list" >&2
+    return 0
+  fi
+  mkdir -p /etc/veil
+  { echo "# $COUNT domains, updated $(date -u +%Y-%m-%d)"; cat "$TMP.list"; } > "$LIST"
+  echo "update-blocklist: $COUNT domains"
+}
+
+case "${1:-fetch}" in
+  fetch) fetch; [ "${2:-}" = "--no-apply" ] || apply ;;
+  apply) apply ;;
+  *) echo "usage: update-blocklist fetch|apply" >&2; exit 2 ;;
+esac

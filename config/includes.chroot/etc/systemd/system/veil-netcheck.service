@@ -1,0 +1,12 @@
+[Unit]
+Description=Undertow: check that websites resolve (falls back to network DNS if not)
+After=network-online.target systemd-resolved.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/veil/netcheck
+TimeoutStartSec=90
+
+[Install]
+WantedBy=multi-user.target

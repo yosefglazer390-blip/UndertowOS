@@ -1,0 +1,54 @@
+# Undertow boot splash (Plymouth script theme)
+
+Window.SetBackgroundTopColor(0.047, 0.067, 0.094);     # #0c1118
+Window.SetBackgroundBottomColor(0.114, 0.157, 0.200);  # #1d2833
+
+bg_image = Image("background.png");
+bg_scaled = bg_image.Scale(Window.GetWidth(), Window.GetHeight());
+bg = Sprite(bg_scaled);
+bg.SetZ(-10);
+
+logo_image = Image("orb.png");
+logo = Sprite(logo_image);
+logo.SetX(Window.GetWidth() / 2 - logo_image.GetWidth() / 2);
+logo.SetY(Window.GetHeight() / 2 - logo_image.GetHeight() / 2 - 40);
+
+# Progress: a thin glass track with a cyan fill
+track_w = 260;
+track_image = Image("track.png").Scale(track_w, 6);
+track = Sprite(track_image);
+track.SetX(Window.GetWidth() / 2 - track_w / 2);
+track.SetY(logo.GetY() + logo_image.GetHeight() + 40);
+
+fill_image = Image("fill.png");
+fill = Sprite();
+fill.SetX(track.GetX());
+fill.SetY(track.GetY());
+
+fun progress_callback(duration, progress) {
+  w = Math.Int(track_w * progress);
+  if (w < 1) w = 1;
+  fill.SetImage(fill_image.Scale(w, 6));
+}
+Plymouth.SetBootProgressFunction(progress_callback);
+
+# Password prompt (for encrypted disks)
+prompt = Sprite();
+bullets = Sprite();
+fun display_password_callback(prompt_text, bullet_count) {
+  prompt.SetImage(Image.Text(prompt_text, 0.91, 0.93, 0.95));
+  prompt.SetX(Window.GetWidth() / 2 - prompt.GetImage().GetWidth() / 2);
+  prompt.SetY(track.GetY() + 40);
+  s = "";
+  for (i = 0; i < bullet_count; i++) s += "●";
+  bullets.SetImage(Image.Text(s, 0.5, 0.91, 1.0));
+  bullets.SetX(Window.GetWidth() / 2 - bullets.GetImage().GetWidth() / 2);
+  bullets.SetY(prompt.GetY() + 30);
+}
+Plymouth.SetDisplayPasswordFunction(display_password_callback);
+
+fun display_normal_callback() {
+  prompt.SetImage(Image.Text("", 0, 0, 0));
+  bullets.SetImage(Image.Text("", 0, 0, 0));
+}
+Plymouth.SetDisplayNormalFunction(display_normal_callback);

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="80" height="104" viewBox="0 0 80 104">
+<defs>
+<linearGradient id="pg0" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="48"><stop offset="0.0" stop-color="#2e3641" stop-opacity="0.92"/><stop offset="0.1" stop-color="#12161c" stop-opacity="0.92"/><stop offset="0.5" stop-color="#07090c" stop-opacity="0.94"/><stop offset="0.52" stop-color="#020304" stop-opacity="0.96"/><stop offset="1.0" stop-color="#000000" stop-opacity="0.97"/></linearGradient>
+<linearGradient id="pg1" gradientUnits="userSpaceOnUse" x1="0" y1="56" x2="0" y2="104"><stop offset="0.0" stop-color="#2e3641" stop-opacity="0.754"/><stop offset="0.1" stop-color="#12161c" stop-opacity="0.754"/><stop offset="0.5" stop-color="#07090c" stop-opacity="0.771"/><stop offset="0.52" stop-color="#020304" stop-opacity="0.787"/><stop offset="1.0" stop-color="#000000" stop-opacity="0.795"/></linearGradient>
+</defs>
+<rect id="topleft" x="0" y="0" width="4" height="4" fill="url(#pg0)"/>
+<rect id="top" x="4" y="0" width="40" height="4" fill="url(#pg0)"/>
+<rect id="topright" x="44" y="0" width="4" height="4" fill="url(#pg0)"/>
+<rect id="left" x="0" y="4" width="4" height="40" fill="url(#pg0)"/>
+<rect id="center" x="4" y="4" width="40" height="40" fill="url(#pg0)"/>
+<rect id="right" x="44" y="4" width="4" height="40" fill="url(#pg0)"/>
+<rect id="bottomleft" x="0" y="44" width="4" height="4" fill="url(#pg0)"/>
+<rect id="bottom" x="4" y="44" width="40" height="4" fill="url(#pg0)"/>
+<rect id="bottomright" x="44" y="44" width="4" height="4" fill="url(#pg0)"/>
+<rect x="0" y="0" width="4" height="1" fill="#7fe9ff" fill-opacity="0.55"/>
+<rect x="4" y="0" width="40" height="1" fill="#7fe9ff" fill-opacity="0.55"/>
+<rect x="44" y="0" width="4" height="1" fill="#7fe9ff" fill-opacity="0.55"/>
+<rect id="hint-top-margin" x="60" y="0" width="2" height="2" fill="none"/>
+<rect id="hint-bottom-margin" x="64" y="0" width="2" height="2" fill="none"/>
+<rect id="hint-left-margin" x="68" y="0" width="2" height="2" fill="none"/>
+<rect id="hint-right-margin" x="72" y="0" width="2" height="2" fill="none"/>
+<rect id="translucent-topleft" x="0" y="56" width="4" height="4" fill="url(#pg1)"/>
+<rect id="translucent-top" x="4" y="56" width="40" height="4" fill="url(#pg1)"/>
+<rect id="translucent-topright" x="44" y="56" width="4" height="4" fill="url(#pg1)"/>
+<rect id="translucent-left" x="0" y="60" width="4" height="40" fill="url(#pg1)"/>
+<rect id="translucent-center" x="4" y="60" width="40" height="40" fill="url(#pg1)"/>
+<rect id="translucent-right" x="44" y="60" width="4" height="40" fill="url(#pg1)"/>
+<rect id="translucent-bottomleft" x="0" y="100" width="4" height="4" fill="url(#pg1)"/>
+<rect id="translucent-bottom" x="4" y="100" width="40" height="4" fill="url(#pg1)"/>
+<rect id="translucent-bottomright" x="44" y="100" width="4" height="4" fill="url(#pg1)"/>
+<rect x="0" y="56" width="4" height="1" fill="#7fe9ff" fill-opacity="0.55"/>
+<rect x="4" y="56" width="40" height="1" fill="#7fe9ff" fill-opacity="0.55"/>
+<rect x="44" y="56" width="4" height="1" fill="#7fe9ff" fill-opacity="0.55"/>
+<rect id="translucent-hint-top-margin" x="60" y="56" width="2" height="2" fill="none"/>
+<rect id="translucent-hint-bottom-margin" x="64" y="56" width="2" height="2" fill="none"/>
+<rect id="translucent-hint-left-margin" x="68" y="56" width="2" height="2" fill="none"/>
+<rect id="translucent-hint-right-margin" x="72" y="56" width="2" height="2" fill="none"/>
+</svg>

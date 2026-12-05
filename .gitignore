@@ -1,0 +1,17 @@
+# live-build output and caches
+chroot/
+binary/
+.build/
+cache/
+local/
+*.iso
+*.img
+*.contents
+*.files
+*.packages
+*.zsync
+build.log
+out/
+# never commit the private signing key
+*.asc
+*signing-key*

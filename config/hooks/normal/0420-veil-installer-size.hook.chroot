@@ -1,0 +1,20 @@
+#!/bin/sh
+# Installer: fit small disks. Undertow uses zram (compressed swap in RAM), so it
+# doesn't need a swap partition, and an installed Undertow takes about 6-8 GB.
+set -e
+for dir in /etc/calamares/modules /usr/share/calamares/modules; do
+  w="$dir/welcome.conf"
+  if [ -f "$w" ]; then
+    sed -i 's/^\([[:space:]]*requiredStorage:\).*/\1 9.0/' "$w"
+    grep -q 'requiredStorage' "$w" && echo "installer needs 9 GB of disk ($w)"
+  fi
+  p="$dir/partition.conf"
+  if [ -f "$p" ]; then
+    if grep -q '^initialSwapChoice:' "$p"; then
+      sed -i 's/^initialSwapChoice:.*/initialSwapChoice: none/' "$p"
+    else
+      printf '\ninitialSwapChoice: none\n' >> "$p"
+    fi
+    echo "no swap partition by default ($p)"
+  fi
+done

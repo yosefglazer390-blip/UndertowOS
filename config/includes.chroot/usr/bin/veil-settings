@@ -1,0 +1,316 @@
+#!/bin/sh
+# veil-settings: change how Undertow looks and sounds. Used by the Undertow Personalize
+# app, and handy from a terminal too. Every change applies right away and is
+# remembered in ~/.config/veil/settings.
+#
+#   veil-settings get                         current choices (key=value)
+#   veil-settings wallpapers                  list wallpapers: name<TAB>path<TAB>preview
+#   veil-settings wallpaper PATH              set wallpaper (Undertow package folder or any image)
+#   veil-settings theme NAME                  graphite (smoked glass) | abyss (true black + cyan light)
+#   veil-settings accent NAME                 steel | lagoon | aurora | amethyst | ember | rose  (Graphite)
+#   veil-settings glass on|off                blur and translucency
+#   veil-settings animations normal|fast|off
+#   veil-settings panel-position bottom|top
+#   veil-settings panel-size small|medium|large
+#   veil-settings widgets on|off              clock / weather / photo frame on the desktop
+#   veil-settings icons veil|breeze
+#   veil-settings text-size small|normal|large
+#   veil-settings sounds on|off               Undertow sound theme
+#   veil-settings startup on|off              startup music / chime at login
+#   veil-settings startup-music FILE|default  your own startup song
+#   veil-settings lagoon-size library|mini    how Lagoon Player opens
+#   veil-settings terminal glass|solid       Konsole see-through glass or solid
+#   veil-settings terminal-banner on|off     Undertow welcome banner in new terminals
+#   veil-settings reset                       back to Undertow's defaults
+set -e
+
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}"
+VEIL="$CONF/veil"
+STATE="$VEIL/settings"
+mkdir -p "$VEIL"
+
+# ---- helpers -------------------------------------------------------------
+ini_set() { # FILE GROUP KEY VALUE  (writes a KDE-style ini value)
+  f="$CONF/$1"; mkdir -p "$(dirname "$f")"; touch "$f"
+  awk -v g="[$2]" -v k="$3" -v v="$4" '
+    BEGIN { done = 0; in_g = 0 }
+    /^\[/ { if (in_g && !done) { print k "=" v; done = 1 } in_g = ($0 == g) }
+    in_g && index($0, k "=") == 1 { if (!done) { print k "=" v; done = 1 } next }
+    { print }
+    END { if (!done) { if (!in_g) print g; print k "=" v } }
+  ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+}
+
+remember() { # KEY VALUE
+  touch "$STATE"
+  grep -v "^$1=" "$STATE" > "$STATE.tmp" || true
+  echo "$1=$2" >> "$STATE.tmp"
+  mv "$STATE.tmp" "$STATE"
+}
+
+recall() { # KEY DEFAULT
+  v=$(grep "^$1=" "$STATE" 2>/dev/null | tail -n1 | cut -d= -f2-)
+  [ -n "$v" ] && echo "$v" || echo "$2"
+}
+
+kwin_reload() {
+  dbus-send --session --type=method_call --dest=org.kde.KWin /KWin org.kde.KWin.reconfigure 2>/dev/null || true
+}
+
+plasma_js() { # run a Plasma desktop script
+  dbus-send --session --type=method_call --print-reply --dest=org.kde.plasmashell \
+    /PlasmaShell org.kde.PlasmaShell.evaluateScript "string:$1" >/dev/null 2>&1 || true
+}
+
+kde_notify_change() { # ask running apps to re-read colours/icons/fonts
+  for t in 0 1 2 3 4 5; do
+    dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:$t int32:0 2>/dev/null || true
+  done
+}
+
+need() { [ -n "$1" ] || { echo "veil-settings: missing value (see veil-settings --help)" >&2; exit 2; }; }
+
+# ---- settings ------------------------------------------------------------
+set_wallpaper() {
+  need "$1"
+  [ -e "$1" ] || { echo "veil-settings: no such file: $1" >&2; exit 1; }
+  if command -v plasma-apply-wallpaperimage >/dev/null 2>&1; then
+    plasma-apply-wallpaperimage "$1" >/dev/null 2>&1 || true
+  else
+    url="file://$1"
+    plasma_js "desktops().forEach(function(d){d.wallpaperPlugin='org.kde.image';d.currentConfigGroup=['Wallpaper','org.kde.image','General'];d.writeConfig('Image','$url');});"
+  fi
+  remember wallpaper "$1"
+}
+
+list_wallpapers() {
+  for d in /usr/share/wallpapers/Veil* "$CONF/../.local/share/wallpapers"/*; do
+    [ -f "$d/metadata.json" ] || continue
+    name=$(sed -n 's/.*"Name": *"\([^"]*\)".*/\1/p' "$d/metadata.json" | head -n1)
+    prev="$d/contents/screenshot.png"
+    [ -f "$prev" ] || prev=$(ls "$d"/contents/images/* 2>/dev/null | head -n1)
+    printf '%s\t%s\t%s\n' "${name:-$(basename "$d")}" "$d" "$prev"
+  done
+}
+
+set_theme() {
+  need "$1"
+  case "$1" in graphite|abyss) ;; *) echo "theme: graphite|abyss" >&2; exit 2 ;; esac
+  old=$(recall theme graphite)
+  remember theme "$1"
+  if [ "$1" = abyss ]; then
+    command -v plasma-apply-colorscheme >/dev/null 2>&1 && plasma-apply-colorscheme VeilAbyss >/dev/null 2>&1 || ini_set kdeglobals General ColorScheme VeilAbyss
+    dt=veil-abyss; deco=VeilAbyss; kv=VeilAbyss; scheme=VeilAbyss; def_wp=/usr/share/wallpapers/VeilNeonCurrent; other_wp=/usr/share/wallpapers/VeilSlate
+  else
+    set_accent "$(recall accent steel)" >/dev/null
+    dt=veil-graphite; deco=VeilGraphite; kv=VeilGraphite; scheme=VeilGraphite; def_wp=/usr/share/wallpapers/VeilSlate; other_wp=/usr/share/wallpapers/VeilNeonCurrent
+  fi
+  # Plasma panels and menus
+  if command -v plasma-apply-desktoptheme >/dev/null 2>&1; then plasma-apply-desktoptheme "$dt" >/dev/null 2>&1 || true
+  else ini_set plasmarc Theme name "$dt"; fi
+  # window frames
+  ini_set kwinrc org.kde.kdecoration2 library org.kde.kwin.aurorae
+  ini_set kwinrc org.kde.kdecoration2 theme "__aurorae__svg__$deco"
+  qdbus6 org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || dbus-send --session --dest=org.kde.KWin /KWin org.kde.KWin.reconfigure 2>/dev/null || true
+  # app style (Kvantum); Graphite keeps its per-user accent copy from set_accent
+  ini_set Kvantum/kvantum.kvconfig General theme "$kv"
+  # Konsole: per-user copies of Undertow's two profiles that point at this look's colours
+  KDIR="${XDG_DATA_HOME:-$HOME/.local/share}/konsole"
+  mkdir -p "$KDIR"
+  for prof in "Veil.profile" "Veil Solid.profile"; do
+    [ -f "/usr/share/konsole/$prof" ] || continue
+    if [ "$1" = abyss ]; then
+      sed -e "s/^ColorScheme=VeilGraphiteSolid$/ColorScheme=VeilAbyssSolid/" -e "s/^ColorScheme=VeilGraphite$/ColorScheme=VeilAbyss/" \
+          "/usr/share/konsole/$prof" > "$KDIR/$prof"
+    else
+      rm -f "$KDIR/$prof"
+    fi
+  done
+  # wallpaper: switch to this look's own wallpaper unless you picked a different one yourself
+  cur=$(recall wallpaper /usr/share/wallpapers/VeilSlate)
+  if [ "$1" != "$old" ] && { [ "$cur" = "$other_wp" ] || [ ! -e "$cur" ]; }; then set_wallpaper "$def_wp"; fi
+  kde_notify_change
+  echo "theme=$1"
+}
+set_accent() {
+  need "$1"
+  case "$1" in steel|lagoon|aurora|amethyst|ember|rose) ;; *) echo "accent: steel|lagoon|aurora|amethyst|ember|rose" >&2; exit 2 ;; esac
+  if [ "$(recall theme graphite)" = abyss ]; then
+    remember accent "$1"
+    echo "accent=$1 (saved for Graphite; Abyss always uses cyan and violet light)"
+    return 0
+  fi
+  Name=$(echo "$1" | sed 's/^./\U&/')
+  if command -v plasma-apply-colorscheme >/dev/null 2>&1; then
+    plasma-apply-colorscheme "VeilGraphite$Name" >/dev/null 2>&1 || true
+  else
+    ini_set kdeglobals General ColorScheme "VeilGraphite$Name"
+  fi
+  # Match the app style (Kvantum): per-user copy of the theme with the new highlight
+  case "$1" in
+    steel) hl='#4a90d9' ;; lagoon) hl='#20a4c4' ;; aurora) hl='#22aa74' ;;
+    amethyst) hl='#8660d6' ;; ember) hl='#d67430' ;; rose) hl='#ce527c' ;;
+  esac
+  if [ -d /usr/share/Kvantum/VeilGraphite ]; then
+    mkdir -p "$CONF/Kvantum"
+    rm -rf "$CONF/Kvantum/VeilGraphite"
+    cp -r /usr/share/Kvantum/VeilGraphite "$CONF/Kvantum/"
+    sed -i "s|^highlight.color=.*|highlight.color=$hl|" "$CONF/Kvantum/VeilGraphite/VeilGraphite.kvconfig"
+  fi
+  kde_notify_change
+  remember accent "$1"
+}
+
+set_glass() {
+  case "$1" in
+    on)  ini_set kwinrc Plugins blurEnabled true;  ini_set kwinrc Plugins contrastEnabled true ;;
+    off) ini_set kwinrc Plugins blurEnabled false; ini_set kwinrc Plugins contrastEnabled false ;;
+    *) echo "glass: on|off" >&2; exit 2 ;;
+  esac
+  kwin_reload; remember glass "$1"
+}
+
+set_animations() {
+  case "$1" in normal) f=1 ;; fast) f=0.4 ;; off) f=0 ;; *) echo "animations: normal|fast|off" >&2; exit 2 ;; esac
+  ini_set kdeglobals KDE AnimationDurationFactor "$f"
+  kde_notify_change; kwin_reload; remember animations "$1"
+}
+
+set_panel_position() {
+  case "$1" in bottom|top) ;; *) echo "panel-position: bottom|top" >&2; exit 2 ;; esac
+  plasma_js "panels().forEach(function(p){p.location='$1';});"
+  remember panel-position "$1"
+}
+
+set_panel_size() {
+  case "$1" in small) h=36 ;; medium) h=50 ;; large) h=64 ;; *) echo "panel-size: small|medium|large" >&2; exit 2 ;; esac
+  plasma_js "panels().forEach(function(p){p.height=$h;});"
+  remember panel-size "$1"
+}
+
+set_widgets() {
+  case "$1" in
+    off)
+      plasma_js "desktops().forEach(function(d){['org.kde.plasma.digitalclock','org.kde.plasma.weather','org.kde.plasma.mediaframe'].forEach(function(t){d.widgets(t).forEach(function(w){w.remove();});});});" ;;
+    on)
+      plasma_js "desktops().forEach(function(d){if(d.widgets('org.kde.plasma.digitalclock').length)return;var W=1280;try{W=screenGeometry(d.screen).width;}catch(e){}var x=W-340;function add(n,y,h){try{return d.addWidget(n,x,y,300,h);}catch(e){try{return d.addWidget(n);}catch(e2){return null;}}}var c=add('org.kde.plasma.digitalclock',30,150);if(c){c.currentConfigGroup=['Appearance'];c.writeConfig('showDate',true);}add('org.kde.plasma.weather',200,150);var f=add('org.kde.plasma.mediaframe',370,220);if(f){f.currentConfigGroup=['General'];f.writeConfig('pathList',['file:///usr/share/wallpapers/VeilSlate/contents/images/']);}});" ;;
+    *) echo "widgets: on|off" >&2; exit 2 ;;
+  esac
+  remember widgets "$1"
+}
+
+set_icons() {
+  case "$1" in veil) theme=VeilGraphite ;; breeze) theme=breeze-dark ;; *) echo "icons: veil|breeze" >&2; exit 2 ;; esac
+  changer=$(ls /usr/lib/*/libexec/plasma-changeicons /usr/libexec/plasma-changeicons 2>/dev/null | head -n1)
+  if [ -n "$changer" ]; then "$changer" "$theme" >/dev/null 2>&1 || true
+  else ini_set kdeglobals Icons Theme "$theme"; kde_notify_change; fi
+  remember icons "$1"
+}
+
+set_text_size() {
+  case "$1" in small) n=9 ;; normal) n=10 ;; large) n=12 ;; *) echo "text-size: small|normal|large" >&2; exit 2 ;; esac
+  ini_set kdeglobals General font "Noto Sans,$n,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+  ini_set kdeglobals General menuFont "Noto Sans,$n,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+  ini_set kdeglobals General toolBarFont "Noto Sans,$(( n - 1 )),-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+  ini_set kdeglobals WM activeFont "Noto Sans,$n,-1,5,600,0,0,0,0,0,0,0,0,0,0,1"
+  kde_notify_change; remember text-size "$1"
+}
+
+set_sounds() {
+  case "$1" in
+    on)  ini_set kdeglobals Sounds Theme veil; ini_set kdeglobals Sounds Enable true ;;
+    off) ini_set kdeglobals Sounds Enable false ;;
+    *) echo "sounds: on|off" >&2; exit 2 ;;
+  esac
+  remember sounds "$1"
+}
+
+set_startup() {
+  case "$1" in
+    on)  rm -f "$VEIL/startup-sound-off" ;;
+    off) touch "$VEIL/startup-sound-off" ;;
+    *) echo "startup: on|off" >&2; exit 2 ;;
+  esac
+  remember startup "$1"
+}
+
+set_startup_music() {
+  need "$1"
+  rm -f "$VEIL"/startup-music.*
+  if [ "$1" = default ]; then remember startup-music default; return; fi
+  [ -f "$1" ] || { echo "veil-settings: no such file: $1" >&2; exit 1; }
+  ext="${1##*.}"
+  cp "$1" "$VEIL/startup-music.$ext"
+  remember startup-music "$(basename "$1")"
+}
+
+set_lagoon_size() {
+  case "$1" in mini|small) mode=mini ;; library|medium|large) mode=library ;; *) echo "lagoon-size: library|mini" >&2; exit 2 ;; esac
+  mkdir -p "$CONF/lagoon"; touch "$CONF/lagoon/prefs"
+  grep -v '^mode=' "$CONF/lagoon/prefs" > "$CONF/lagoon/prefs.tmp" || true
+  echo "mode=$mode" >> "$CONF/lagoon/prefs.tmp"; mv "$CONF/lagoon/prefs.tmp" "$CONF/lagoon/prefs"
+  remember lagoon-size "$mode"
+}
+
+set_terminal() {
+  case "$1" in glass) prof="Veil.profile" ;; solid) prof="Veil Solid.profile" ;; *) echo "terminal: glass|solid" >&2; exit 2 ;; esac
+  ini_set konsolerc "Desktop Entry" DefaultProfile "$prof"
+  remember terminal "$1"
+}
+
+set_terminal_banner() {
+  case "$1" in on) rm -f "$VEIL/hello-off" ;; off) touch "$VEIL/hello-off" ;; *) echo "terminal-banner: on|off" >&2; exit 2 ;; esac
+  remember terminal-banner "$1"
+}
+
+get_all() {
+  echo "theme=$(recall theme graphite)"
+  echo "accent=$(recall accent steel)"
+  echo "wallpaper=$(recall wallpaper /usr/share/wallpapers/VeilSlate)"
+  echo "glass=$(recall glass on)"
+  echo "animations=$(recall animations normal)"
+  echo "panel-position=$(recall panel-position bottom)"
+  echo "panel-size=$(recall panel-size medium)"
+  echo "widgets=$(recall widgets on)"
+  echo "icons=$(recall icons veil)"
+  echo "text-size=$(recall text-size normal)"
+  echo "sounds=$(recall sounds on)"
+  if [ -e "$VEIL/startup-sound-off" ]; then echo "startup=off"; else echo "startup=on"; fi
+  echo "startup-music=$(recall startup-music default)"
+  echo "lagoon-size=$(recall lagoon-size library)"
+  echo "terminal=$(recall terminal glass)"
+  if [ -e "$VEIL/hello-off" ]; then echo "terminal-banner=off"; else echo "terminal-banner=on"; fi
+}
+
+reset_all() {
+  remember accent steel; set_theme graphite; set_glass on; set_animations normal
+  set_panel_position bottom; set_panel_size medium; set_widgets on
+  set_icons veil; set_text_size normal; set_sounds on; set_startup on
+  set_startup_music default; set_lagoon_size library
+  set_terminal glass; set_terminal_banner on
+  set_wallpaper /usr/share/wallpapers/VeilSlate
+}
+
+case "$1" in
+  get) get_all ;;
+  wallpapers) list_wallpapers ;;
+  wallpaper) set_wallpaper "$2" ;;
+  theme) set_theme "$2" ;;
+  accent) set_accent "$2" ;;
+  glass) set_glass "$2" ;;
+  animations) set_animations "$2" ;;
+  panel-position) set_panel_position "$2" ;;
+  panel-size) set_panel_size "$2" ;;
+  widgets) set_widgets "$2" ;;
+  icons) set_icons "$2" ;;
+  text-size) set_text_size "$2" ;;
+  sounds) set_sounds "$2" ;;
+  startup) set_startup "$2" ;;
+  startup-music) set_startup_music "$2" ;;
+  lagoon-size) set_lagoon_size "$2" ;;
+  terminal) set_terminal "$2" ;;
+  terminal-banner) set_terminal_banner "$2" ;;
+  reset) reset_all ;;
+  ""|-h|--help|help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "veil-settings: unknown setting '$1' (try: veil-settings help)" >&2; exit 2 ;;
+esac

@@ -1,0 +1,25 @@
+#!/bin/sh
+# Last step: fingerprint the image so "Check system files" in Undertow Guard knows
+# exactly what Undertow shipped.
+#  integrity-baseline : Debian files Undertow deliberately changed (sha256 + path)
+#  integrity-missing  : Debian files already absent from the image
+#  integrity-manifest : Undertow's own programs and security settings (sha256 + path)
+set -e
+D=/usr/share/veil; install -d "$D"
+if command -v debsums >/dev/null 2>&1; then
+  debsums -c 2>/tmp/veil-debsums.err | while IFS= read -r f; do [ -f "$f" ] && sha256sum "$f"; done > "$D/integrity-baseline" || true
+  sed -n 's/^debsums: missing file \(.*\) (from .* package)$/\1/p' /tmp/veil-debsums.err > "$D/integrity-missing" || true
+  rm -f /tmp/veil-debsums.err
+fi
+{
+  find /usr/lib/veil /usr/share/plasma/plasmoids/org.veil.* -type f 2>/dev/null
+  ls /usr/bin/veil-* /usr/bin/lagoon-* 2>/dev/null
+  ls /etc/systemd/system/veil-* /etc/firejail/veil-*.profile /etc/polkit-1/rules.d/*veil* \
+     /usr/share/polkit-1/actions/org.veil.* 2>/dev/null
+  for f in /etc/nftables.conf /etc/veil/private.nft /etc/veil/torrc-private /etc/usbguard/usbguard-daemon.conf \
+           /etc/sysctl.d/99-veil-hardening.conf /etc/modprobe.d/veil-hardening.conf \
+           /etc/firefox-esr/policies/policies.json /etc/udisks2/mount_options.conf; do
+    [ -f "$f" ] && echo "$f"
+  done
+} | sort -u | while IFS= read -r f; do [ -f "$f" ] && sha256sum "$f"; done > "$D/integrity-manifest"
+echo "Undertow integrity: $(wc -l < "$D/integrity-manifest") Undertow files, $(wc -l < "$D/integrity-baseline" 2>/dev/null || echo 0) changed Debian files recorded"

@@ -1,0 +1,63 @@
+#!/bin/sh
+# undertow-update: keep Undertow up to date, from inside Undertow.
+#   undertow-update                 same as "check"
+#   undertow-update check           is a newer Undertow out?
+#   undertow-update install         download, verify and install the newest Undertow
+#   undertow-update rollback        undo the last update
+#   undertow-update notify          check quietly, pop up a notice if there's an update (runs daily)
+#   undertow-update channel O/R     where updates come from (a GitHub repository)
+# Updates are signed with Undertow's key; anything not signed by it is refused.
+CONF=/etc/veil/update.conf
+REPO=$(sed -n 's/^REPO=//p' "$CONF" 2>/dev/null | tail -n1)
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/undertow-update"
+BASE="${UNDERTOW_UPDATE_BASE:-https://github.com/$REPO/releases}"     # (override for testing)
+mkdir -p "$CACHE"
+
+current() { ( . "${UNDERTOW_OS_RELEASE:-/etc/os-release}"; echo "${VERSION_ID:-0}" ); }
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" = "$1" ]; }
+proxy() { veil-privacy status 2>/dev/null | grep -q 'mode=session' && echo "--socks5-hostname 127.0.0.1:9050"; }
+fetch() { curl -fsSL --max-time 300 --retry 2 $(proxy) -o "$2" "$1"; }
+json() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get(sys.argv[2], ""))' "$CACHE/latest.json" "$1"; }
+
+check() {
+  cur=$(current)
+  echo "current=$cur"
+  if [ -z "$REPO" ] && [ -z "${UNDERTOW_UPDATE_BASE:-}" ]; then echo "status=nochannel"; echo "message=Updates aren't set up yet on this Undertow."; return 1; fi
+  if ! fetch "$BASE/latest/download/latest.json" "$CACHE/latest.json"; then
+    echo "status=offline"; echo "message=Couldn't reach the update server. Check your internet connection."; return 1
+  fi
+  latest=$(json version)
+  echo "latest=$latest"
+  if newer "$latest" "$cur"; then echo "status=available"; else echo "status=uptodate"; fi
+  echo "notes=$(json notes | tr '\n' ' ' | cut -c1-600)"
+}
+
+case "${1:-check}" in
+  check) check ;;
+  install)
+    out=$(check); echo "$out"
+    echo "$out" | grep -q '^status=available' || { echo "$out" | grep -q '^status=uptodate' && echo "Undertow is up to date."; exit 0; }
+    v=$(json version); f=$(json file); sha=$(json sha256)
+    case "$f" in undertow-update-*.tar.xz) ;; *) echo "Odd file name in the update list; stopping." >&2; exit 1 ;; esac
+    echo "STEP Downloading Undertow $v"
+    fetch "$BASE/download/v$v/$f" "$CACHE/$f" && fetch "$BASE/download/v$v/$f.sig" "$CACHE/$f.sig" \
+      || { echo "Download failed. Try again in a little while." >&2; exit 1; }
+    [ "$(sha256sum "$CACHE/$f" | cut -d' ' -f1)" = "$sha" ] || { echo "The download is damaged (checksum mismatch). Try again." >&2; exit 1; }
+    pkexec /usr/lib/veil/update-apply "$CACHE/$f" "$CACHE/$f.sig"
+    rc=$?; [ $rc -eq 126 ] || [ $rc -eq 127 ] && echo "Cancelled. Nothing was changed."
+    exit $rc ;;
+  rollback) pkexec /usr/lib/veil/update-apply --rollback ;;
+  notify)
+    out=$(check 2>/dev/null) || exit 0
+    echo "$out" | grep -q '^status=available' || exit 0
+    v=$(json version); [ "$(cat "$CACHE/notified" 2>/dev/null)" = "$v" ] && exit 0
+    echo "$v" > "$CACHE/notified"
+    notify-send -a "Undertow" -i veil-orb "Undertow $v is available" "Open Personalize, then More › Updates, to install it." 2>/dev/null || true ;;
+  channel)
+    [ -n "${2:-}" ] || { echo "usage: undertow-update channel OWNER/NAME" >&2; exit 2; }
+    echo "$2" | grep -qE '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || { echo "That should look like owner/name" >&2; exit 2; }
+    [ "$(id -u)" = 0 ] || exec sudo "$0" channel "$2"
+    sed -i "s|^REPO=.*|REPO=$2|" "$CONF"; echo "Updates now come from github.com/$2" ;;
+  -h|--help|help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

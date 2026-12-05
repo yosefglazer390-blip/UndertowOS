@@ -1,0 +1,66 @@
+[
+ {
+  "name": "smile",
+  "code": ":)"
+ },
+ {
+  "name": "grin",
+  "code": ":D"
+ },
+ {
+  "name": "wink",
+  "code": ";)"
+ },
+ {
+  "name": "laugh",
+  "code": "XD"
+ },
+ {
+  "name": "tongue",
+  "code": ":P"
+ },
+ {
+  "name": "wow",
+  "code": ":O"
+ },
+ {
+  "name": "sad",
+  "code": ":("
+ },
+ {
+  "name": "cool",
+  "code": "(H)"
+ },
+ {
+  "name": "sleepy",
+  "code": "|)"
+ },
+ {
+  "name": "inlove",
+  "code": "(inlove)"
+ },
+ {
+  "name": "blush",
+  "code": ":$"
+ },
+ {
+  "name": "grumpy",
+  "code": ":@"
+ },
+ {
+  "name": "wave",
+  "code": "(wave)"
+ },
+ {
+  "name": "music",
+  "code": "(8)"
+ },
+ {
+  "name": "shield",
+  "code": "(shield)"
+ },
+ {
+  "name": "heart",
+  "code": "(L)"
+ }
+]

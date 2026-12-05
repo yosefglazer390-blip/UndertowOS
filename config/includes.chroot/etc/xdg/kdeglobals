@@ -1,0 +1,20 @@
+[General]
+ColorScheme=VeilGraphite
+font=Noto Sans,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+fixed=Noto Sans Mono,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+
+[Icons]
+Theme=VeilGraphite
+
+[KDE]
+LookAndFeelPackage=org.veil.graphite
+widgetStyle=kvantum
+SingleClick=false
+
+[Sounds]
+Theme=veil
+Enable=true
+
+[RecentDocuments]
+UseRecent=false
+MaxEntries=0

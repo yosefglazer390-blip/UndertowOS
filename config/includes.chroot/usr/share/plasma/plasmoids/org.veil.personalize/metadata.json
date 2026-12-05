@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "System Information",
+        "Description": "Change how Undertow looks and sounds",
+        "Icon": "preferences-desktop",
+        "Id": "org.veil.personalize",
+        "License": "GPL-3.0-or-later",
+        "Name": "Undertow Personalize",
+        "Version": "0.6"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

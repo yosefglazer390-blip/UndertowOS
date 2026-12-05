@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=My Files
+Exec=dolphin %u
+Icon=veil-my-files
+Terminal=false

@@ -1,0 +1,12 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Undertow"
+            }
+        ],
+        "Id": "VeilAuroraBubbles",
+        "License": "CC-BY-SA-4.0",
+        "Name": "Aurora Bubbles"
+    }
+}

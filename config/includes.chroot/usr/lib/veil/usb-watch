@@ -1,0 +1,52 @@
+#!/bin/sh
+# usb-watch: when USB guard blocks a newly plugged-in device, ask the person what to do.
+# Runs in the background after login (autostart).
+command -v usbguard >/dev/null 2>&1 || exit 0
+asked="${XDG_RUNTIME_DIR:-/tmp}/veil-usb-asked"; : > "$asked"
+
+describe() { # interface classes -> plain words
+  kinds=""; hid=no; disk=no
+  for c in $(echo "$1" | tr -d '{}' ); do
+    case "${c%%:*}" in
+      03) hid=yes; k="keyboard / mouse" ;;
+      08) disk=yes; k="USB drive" ;;
+      0e) k="camera" ;;   01) k="audio" ;;   e0) k="wireless / Bluetooth" ;;
+      02|0a) k="network adapter" ;;   07) k="printer" ;;   09) k="USB hub" ;;
+      0b) k="smart card reader" ;;   06) k="phone / camera (photos)" ;;   ff) k="special device" ;;
+      *) k="" ;;
+    esac
+    [ -n "$k" ] && case ", $kinds, " in *", $k, "*) ;; *) kinds="${kinds:+$kinds, }$k" ;; esac
+  done
+  echo "${kinds:-unknown device}|$hid|$disk"
+}
+
+while :; do
+  if systemctl is-active -q usbguard 2>/dev/null; then
+    usbguard list-devices --blocked 2>/dev/null | while IFS= read -r line; do
+      id=${line%%:*}; case "$id" in ''|*[!0-9]*) continue ;; esac
+      grep -qx "$id" "$asked" && continue
+      echo "$id" >> "$asked"
+      name=$(echo "$line" | sed -n 's/.* name "\([^"]*\)".*/\1/p'); [ -n "$name" ] || name="Unnamed device"
+      vid=$(echo "$line" | sed -n 's/.* id \([0-9a-f]*:[0-9a-f]*\).*/\1/p')
+      ifs=$(echo "$line" | sed -n 's/.*with-interface \(.*\) with-connect-type.*/\1/p')
+      d=$(describe "$ifs"); kinds=${d%%|*}; rest=${d#*|}; hid=${rest%%|*}; disk=${rest#*|}
+      warn=""
+      if [ "$hid" = yes ] && [ "$disk" = yes ]; then
+        warn="\n\n⚠ This device says it's BOTH a USB drive and a keyboard. That's a well-known trick used by attack devices (\"BadUSB\"). Block it unless you're sure."
+      elif [ "$hid" = yes ]; then
+        warn="\n\n⚠ It says it's a keyboard or mouse. Only allow it if you just plugged one in. A USB stick or charging cable should never be a keyboard."
+      fi
+      msg="A USB device was plugged in and is blocked until you decide:\n\n$name\nType: $kinds${vid:+   ($vid)}$warn"
+      kdialog --title "Undertow Guard: new USB device" --warningyesnocancel "$msg" \
+              --yes-label "Allow" --no-label "Always allow" --cancel-label "Keep blocked"
+      case $? in
+        0) usbguard allow-device "$id" >/dev/null 2>&1 ;;
+        1) usbguard allow-device -p "$id" >/dev/null 2>&1 ;;
+        *) kdialog --title "Undertow Guard" --passivepopup "$name stays blocked. Unplug it and plug it back in to be asked again." 6 ;;
+      esac
+    done
+    sleep 2
+  else
+    sleep 10
+  fi
+done

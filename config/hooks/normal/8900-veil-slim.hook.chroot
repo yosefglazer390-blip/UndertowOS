@@ -1,0 +1,20 @@
+#!/bin/sh
+# Slim the system: offline manuals and package documentation (license files are kept).
+# New packages installed later skip them too (/etc/dpkg/dpkg.cfg.d/01-undertow-slim).
+set -e
+before=$(du -sm /usr/share/doc /usr/share/man /usr/share/info 2>/dev/null | awk '{s+=$1} END {print s+0}')
+find /usr/share/doc -type f ! -name 'copyright' -delete 2>/dev/null || true
+find /usr/share/doc -type d -empty -delete 2>/dev/null || true
+rm -rf /usr/share/man/* /usr/share/info/* /usr/share/lintian/* /usr/share/linda/* 2>/dev/null || true
+mkdir -p /etc/dpkg/dpkg.cfg.d
+cat > /etc/dpkg/dpkg.cfg.d/01-undertow-slim <<'CFG'
+# Undertow: no offline manuals or package docs (license files are kept)
+path-exclude /usr/share/doc/*
+path-include /usr/share/doc/*/copyright
+path-exclude /usr/share/man/*
+path-exclude /usr/share/info/*
+path-exclude /usr/share/lintian/*
+CFG
+apt-get clean
+rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin 2>/dev/null || true
+echo "Undertow slim: removed about ${before} MB of manuals and docs"

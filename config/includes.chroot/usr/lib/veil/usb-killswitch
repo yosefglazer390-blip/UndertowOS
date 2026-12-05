@@ -1,0 +1,22 @@
+#!/bin/sh
+# Undertow emergency kill switch (Private Session only, like Tails):
+# if the USB stick Undertow booted from is pulled out, power off immediately.
+# Memory is wiped as it's freed (init_on_free=1) and lost when power goes.
+DEV=$(findmnt -n -o SOURCE /run/live/medium 2>/dev/null | head -n1)
+[ -n "$DEV" ] || { echo "usb-killswitch: boot device not found; not armed" >&2; exit 0; }
+case "$DEV" in /dev/*) ;; *) echo "usb-killswitch: boot device is $DEV; not armed" >&2; exit 0 ;; esac
+echo "usb-killswitch: armed for $DEV"
+
+misses=0
+while :; do
+  if [ -b "$DEV" ] && dd if="$DEV" of=/dev/null bs=4096 count=1 iflag=direct 2>/dev/null; then
+    misses=0
+  else
+    misses=$((misses + 1))
+  fi
+  if [ "$misses" -ge 2 ]; then
+    echo "usb-killswitch: boot device removed, powering off NOW"
+    echo o > /proc/sysrq-trigger
+  fi
+  sleep 1
+done

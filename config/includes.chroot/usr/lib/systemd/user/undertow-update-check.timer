@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for a new Undertow version once a day
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=1d
+Persistent=true
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target

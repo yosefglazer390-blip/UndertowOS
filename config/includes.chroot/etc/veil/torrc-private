@@ -1,0 +1,21 @@
+# Undertow: Tor configuration for Private Session.
+# All traffic is forced here by the Tor-only firewall (private.nft).
+User debian-tor
+DataDirectory /var/lib/tor-veil
+RunAsDaemon 0
+Log notice syslog
+
+# Apps that speak SOCKS (Tor Browser) use this, isolated per site
+SocksPort 127.0.0.1:9050 IsolateDestAddr IsolateDestPort
+# Everything else is redirected here transparently
+TransPort 127.0.0.1:9040 IsolateClientAddr IsolateDestAddr
+DNSPort 127.0.0.1:5353
+AutomapHostsOnResolve 1
+VirtualAddrNetworkIPv4 10.192.0.0/10
+
+ControlPort 127.0.0.1:9051
+CookieAuthentication 1
+CookieAuthFile /run/veil/tor/control.cookie
+
+AvoidDiskWrites 1
+ClientUseIPv6 0

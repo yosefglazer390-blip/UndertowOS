@@ -1,0 +1,1374 @@
+#!/usr/bin/python3
+"""Shoreline: Undertow's peer-to-peer messenger (background part).
+
+Every person is a Tor onion service. Messages go straight from one onion to
+another through Tor: no servers, no accounts, no phone numbers.
+
+  Coves      one-on-one chats with a contact
+  Tidepools  small group chats (every message goes to every member directly)
+
+Identity: the onion address (authenticated by Tor itself) plus an Ed25519 key.
+When we connect out, Tor guarantees we reached the right onion. When someone
+connects in, they prove which onion they are by signing our challenge with the
+key we learned from THEIR onion.
+
+Modes
+  everyday  our own Tor process, a permanent onion kept in ~/.local/share/shoreline
+  session   Private Session: the system Tor, a brand-new throwaway onion, nothing on disk
+  direct    tests only: plain TCP on 127.0.0.1, no Tor
+
+The app (and the `shoreline` command) talk to this over a unix socket in
+$XDG_RUNTIME_DIR/shoreline/api.sock, one JSON object per line.
+"""
+import base64, hashlib, json, mimetypes, os, secrets, shutil, signal, socket, struct, subprocess, sys, threading, time
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+VPORT = 7777
+NUDGE_GAP = 10          # seconds between nudges, both ways
+MAX_LINE = 64 * 1024
+MAX_POOL = 12
+VERSION = 1
+CHUNK = 32 * 1024            # file pieces (base64 keeps each line under MAX_LINE)
+MAX_FILE = 100 * 1024 * 1024
+AUTO_DOWNLOAD = 25 * 1024 * 1024
+CLEAN_EXT = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".heic", ".gif", ".bmp", ".pdf", ".mp3", ".flac", ".ogg",
+             ".mp4", ".mov", ".m4a", ".docx", ".odt", ".xlsx", ".ods", ".pptx", ".odp", ".svg"}
+
+UID = os.getuid()
+RUN = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/shoreline-{UID}", "shoreline")
+HOME = os.path.expanduser("~")
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, file=sys.stderr, flush=True)
+
+
+def detect_mode():
+    m = os.environ.get("SHORELINE_MODE")
+    if m:
+        return m
+    try:
+        out = subprocess.run(["veil-privacy", "status"], capture_output=True, text=True, timeout=5).stdout
+        if "mode=session" in out:
+            return "session"
+    except Exception:
+        pass
+    return "everyday"
+
+
+MODE = detect_mode()
+DATA = os.path.join(RUN, "private") if MODE == "session" else \
+    os.environ.get("SHORELINE_DATA") or os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local/share"), "shoreline")
+
+# 256 plain words for "verify a friend" (4 words = 32 bits, plenty for a spoken check)
+WORDS = ("acorn amber anchor apple arrow aspen atlas aurora autumn badge bagel bamboo banjo barley basil "
+         "beacon bean berry birch biscuit blossom bluff bonfire bramble breeze brook bubble buckle butter "
+         "cabin cactus candle canoe canyon caramel carbon carrot cascade castle cedar cello chalk cherry "
+         "chess cider cinder citrus clover cobalt cocoa comet copper coral cosmos cotton cove crane crater "
+         "crayon cricket crystal cupcake dahlia daisy dawn delta denim desert dew dingo dolphin domino dove "
+         "dragon drift dune eagle echo eclipse elm ember emerald falcon fern fiddle fig firefly fjord flame "
+         "flint fossil fox frost galaxy garnet gecko geyser ginger glacier glow granite grape grove gull "
+         "harbor hazel heron hickory honey horizon iris island ivory jade jasmine jelly juniper kayak kelp "
+         "kettle kiwi koala lagoon lantern lark lava lemon lilac lily lime linen lotus lunar lychee magnet "
+         "mango maple marble meadow melon meteor mint mist moss moth nectar neon nimbus nova nutmeg oak oasis "
+         "ocean olive onyx opal orbit orchid otter owl oyster paddle panda papaya pebble pecan penguin pepper "
+         "pine pixel planet plum pond poppy prairie prism puffin pumpkin quartz quill rabbit radar rain raven "
+         "reef ribbon ripple river robin rocket rose ruby saffron sage salmon sandal sapphire satin sequoia "
+         "shell sierra silk silver sky slate snow sonar sparrow spruce squid star stone storm sugar summit "
+         "sunset swan tango teal thistle thunder tide tiger timber topaz tulip tundra turtle velvet violet "
+         "walnut walrus wave willow almond badger beetle bison blueberry breadfruit butterfly camel canary "
+         "cashew cheetah chipmunk cobra condor cougar coyote crab cypress dandelion dragonfly elephant ermine ").split()
+assert len(WORDS) == 256 and len(set(WORDS)) == 256
+
+
+# ----------------------------------------------------------------------------- helpers
+def b64(b):
+    return base64.b64encode(b).decode()
+
+
+def unb64(s):
+    return base64.b64decode(s.encode())
+
+
+def now():
+    return time.time()
+
+
+def recvn(s, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = s.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("closed")
+        buf += chunk
+    return buf
+
+
+def atomic_write(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def safe_name(n):
+    n = os.path.basename(str(n or "").replace("\\", "/")).replace("\0", "").strip()
+    n = "".join(ch for ch in n if ch >= " " and ch not in '<>:"|?*')
+    n = n.lstrip(".") or "file"
+    root, ext = os.path.splitext(n)
+    return (root[:100] + ext[:20]) or "file"
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def downloads_dir():
+    d = os.path.join(HOME, "Downloads")
+    try:
+        out = subprocess.run(["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True, timeout=3).stdout.strip()
+        if out and out != HOME:
+            d = out
+    except Exception:
+        pass
+    d = os.path.join(d, "Shoreline")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def safe_text(t, limit=4000):
+    t = str(t or "")
+    return "".join(ch for ch in t if ch == "\n" or ch >= " ")[:limit]
+
+
+# ----------------------------------------------------------------------------- state
+class Store:
+    """Contacts, Tidepools, requests and settings. Saved to disk except in Private Session."""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.path = os.path.join(DATA, "state.json")
+        self.d = {"name": "", "status": "online", "pm": "", "contacts": {}, "pools": {}, "requests": {},
+                  "blocked": [], "outbox": [], "files_out": {}, "files_in": {}, "settings": {"theme": 0, "history": False, "nowplaying": True,
+                                                              "signin_sounds": True, "wipe_on_panic": False}}
+        if os.path.exists(self.path):
+            try:
+                with open(self.path) as f:
+                    self.d.update(json.load(f))
+            except Exception as e:
+                log("state unreadable, starting fresh:", e)
+
+    def save(self):
+        with self.lock:
+            atomic_write(self.path, self.d)
+
+    @property
+    def contacts(self):
+        return self.d["contacts"]
+
+    @property
+    def pools(self):
+        return self.d["pools"]
+
+
+# ----------------------------------------------------------------------------- the node
+class Node:
+    def __init__(self):
+        os.makedirs(RUN, mode=0o700, exist_ok=True)
+        os.chmod(RUN, 0o700)
+        os.makedirs(DATA, mode=0o700, exist_ok=True)
+        self.store = Store()
+        self.key = self._load_key()
+        self.pub = self.key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        self.onion = None
+        self.tor_ready = False
+        self.tor_progress = 0
+        self.tor_error = ""
+        self.tor_proc = None
+        self.ctl = None
+        self.conns = {}             # onion -> Conn (authenticated)
+        self.conv = {}              # "c:onion" / "p:gid" -> [messages]
+        self.unread = {}
+        self.events = []            # [(seq, event)] for the app
+        self.seq = 0
+        self.last_nudge_out = {}
+        self.last_nudge_in = {}
+        self.seen_ids = []
+        self.last_error = {}        # onion -> why the last attempt failed (shown by veil-doctor)
+        self.peer_status = {}       # onion -> {st, pm, np, name}
+        self.app_seen = 0           # last time the app polled
+        self.started = now()
+        self.locked = False
+        self.np = ""
+        self.lock = threading.RLock()
+        self.wake = threading.Event()
+        if not self.store.d["name"]:
+            self.store.d["name"] = ("Guest-" + secrets.token_hex(2).upper()) if MODE == "session" \
+                else (os.environ.get("USER", "Friend").capitalize() or "Friend")
+        self._load_history()
+
+    # ---------- identity
+    def _load_key(self):
+        p = os.path.join(DATA, "identity.key")
+        if os.path.exists(p):
+            with open(p, "rb") as f:
+                return Ed25519PrivateKey.from_private_bytes(f.read())
+        k = Ed25519PrivateKey.generate()
+        with open(p, "wb") as f:
+            f.write(k.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption()))
+        os.chmod(p, 0o600)
+        return k
+
+    def sign(self, msg):
+        return b64(self.key.sign(msg))
+
+    @staticmethod
+    def check_sig(key_b64, sig_b64, msg):
+        try:
+            Ed25519PublicKey.from_public_bytes(unb64(key_b64)).verify(unb64(sig_b64), msg)
+            return True
+        except Exception:
+            return False
+
+    def my_id(self):
+        return ("shoreline:" + self.onion) if self.onion else ""
+
+    # ---------- Tor
+    def start_tor(self):
+        if MODE == "direct":
+            port = int(os.environ["SHORELINE_DIRECT_PORT"])
+            self.onion = f"peer{port}.test"
+            self.listen_tcp(port)
+            if os.environ.get("SHORELINE_SOCKS"):      # tests: go through a SOCKS proxy like real Tor
+                self.socks = ("tcp", ("127.0.0.1", int(os.environ["SHORELINE_SOCKS"])))
+            self.tor_ready, self.tor_progress = True, 100
+            return
+        if MODE == "session":
+            self.start_session_onion()
+            return
+        tdir = os.path.join(DATA, "tor")
+        hs = os.path.join(tdir, "hs")
+        os.makedirs(os.path.join(tdir, "data"), mode=0o700, exist_ok=True)
+        os.makedirs(hs, mode=0o700, exist_ok=True)
+        os.chmod(hs, 0o700)
+        self.socks = ("unix", os.path.join(RUN, "socks.sock"))
+        listen = os.path.join(RUN, "listen.sock")
+        self.torrc = os.path.join(tdir, "torrc")
+        self.torlog = os.path.join(tdir, "tor.log")
+        with open(self.torrc, "w") as f:
+            f.write(f"""# written by Shoreline every start
+DataDirectory {tdir}/data
+SocksPort unix:{self.socks[1]}
+HiddenServiceDir {hs}
+HiddenServicePort {VPORT} unix:{listen}
+Log notice stdout
+AvoidDiskWrites 1
+__OwningControllerProcess {os.getpid()}
+""")
+        self.listen_unix(listen)
+        threading.Thread(target=self._run_tor, args=(hs,), daemon=True).start()
+
+    def _run_tor(self, hs):
+        """Run our own Tor, read only ITS messages, and restart it if it stops."""
+        wait = 10
+        while True:
+            # an earlier Shoreline (or a test by hand) may have left a Tor on this data folder
+            subprocess.run(["pkill", "-u", str(UID), "-f", f"tor -f {self.torrc}"], capture_output=True)
+            time.sleep(0.5)
+            self.tor_ready, self.tor_progress = False, 0
+            try:
+                self.tor_proc = subprocess.Popen(["tor", "-f", self.torrc], stdout=subprocess.PIPE,
+                                                 stderr=subprocess.STDOUT, text=True, bufsize=1)
+            except FileNotFoundError:
+                self.tor_error = "Tor isn't installed."
+                log(self.tor_error)
+                return
+            started = now()
+            with open(self.torlog, "w") as lf:
+                for line in self.tor_proc.stdout:
+                    lf.write(line)
+                    lf.flush()
+                    if not self.onion and os.path.exists(os.path.join(hs, "hostname")):
+                        self.onion = open(os.path.join(hs, "hostname")).read().strip()
+                    if "[warn]" in line or "[err]" in line:
+                        self.tor_error = line.split("]", 1)[-1].strip()[:200]
+                    if "Bootstrapped" in line:
+                        try:
+                            self.tor_progress = int(line.split("Bootstrapped", 1)[1].split("%")[0])
+                        except Exception:
+                            pass
+                        if self.tor_progress >= 100 and not self.tor_ready:
+                            if not self.onion and os.path.exists(os.path.join(hs, "hostname")):
+                                self.onion = open(os.path.join(hs, "hostname")).read().strip()
+                            self.tor_ready, self.tor_error = True, ""
+                            log("tor ready", self.onion)
+                            self.wake.set()
+            code = self.tor_proc.wait()
+            self.tor_ready = False
+            if not self.tor_error:
+                self.tor_error = f"Tor stopped (code {code})."
+            if now() - started > 120:
+                wait = 10                   # it ran fine for a while: retry soon
+            log(f"tor stopped ({code}): {self.tor_error}; restarting in {wait}s")
+            time.sleep(wait)
+            wait = min(wait * 2, 120)
+
+    def start_session_onion(self):
+        """Private Session: ask the system Tor for a throwaway onion that dies with us."""
+        self.socks = ("tcp", ("127.0.0.1", 9050))
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        port = srv.getsockname()[1]
+        self.serve(srv)
+        for _ in range(120):
+            try:
+                cookie = open("/run/veil/tor/control.cookie", "rb").read()
+                c = socket.create_connection(("127.0.0.1", 9051), timeout=10)
+                f = c.makefile("rwb")
+                f.write(b"AUTHENTICATE " + cookie.hex().encode() + b"\r\n"); f.flush()
+                if not f.readline().startswith(b"250"):
+                    raise ConnectionError("tor refused the cookie")
+                f.write(f"ADD_ONION NEW:ED25519-V3 Flags=DiscardPK Port={VPORT},127.0.0.1:{port}\r\n".encode()); f.flush()
+                while True:
+                    line = f.readline().decode().strip()
+                    if line.startswith("250-ServiceID="):
+                        self.onion = line.split("=", 1)[1] + ".onion"
+                    if line.startswith("250 ") or not line.startswith("250"):
+                        break
+                if not self.onion:
+                    raise ConnectionError("no onion: " + line)
+                self.ctl = (c, f)       # keep open: the onion lives as long as this connection
+                threading.Thread(target=self._watch_session_tor, daemon=True).start()
+                return
+            except Exception as e:
+                log("waiting for Private Session Tor:", e)
+                time.sleep(2)
+
+    def _watch_session_tor(self):
+        while not self.tor_ready:
+            self.tor_ready = os.path.exists("/run/veil/tor-ready")
+            self.tor_progress = 100 if self.tor_ready else 50
+            time.sleep(2)
+        self.wake.set()
+
+    def socks_connect(self, onion):
+        if MODE == "direct" and not os.environ.get("SHORELINE_SOCKS"):
+            port = int(onion[4:].split(".")[0])
+            return socket.create_connection(("127.0.0.1", port), timeout=20)
+        kind, addr = self.socks
+        s = socket.socket(socket.AF_UNIX if kind == "unix" else socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(120)
+        s.connect(addr)
+        s.sendall(b"\x05\x01\x00")
+        if recvn(s, 2) != b"\x05\x00":
+            raise ConnectionError("socks greeting refused")
+        hb = onion.encode()
+        s.sendall(b"\x05\x01\x00\x03" + bytes([len(hb)]) + hb + struct.pack(">H", VPORT))
+        r = recvn(s, 4)
+        if r[1] != 0:
+            raise ConnectionError(f"unreachable (socks {r[1]})")
+        # skip the bound address Tor reports, and nothing more (the rest is our friend talking)
+        atyp = r[3]
+        if atyp == 1:
+            recvn(s, 4 + 2)
+        elif atyp == 4:
+            recvn(s, 16 + 2)
+        elif atyp == 3:
+            recvn(s, recvn(s, 1)[0] + 2)
+        else:
+            raise ConnectionError(f"odd socks reply ({atyp})")
+        return s
+
+    # ---------- listening
+    def listen_unix(self, path):
+        if os.path.exists(path):
+            os.unlink(path)
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(path)
+        os.chmod(path, 0o600)
+        self.serve(srv)
+
+    def listen_tcp(self, port):
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", port))
+        self.serve(srv)
+
+    def serve(self, srv):
+        srv.listen(16)
+
+        def loop():
+            while True:
+                s, _ = srv.accept()
+                threading.Thread(target=self.handle_inbound, args=(s,), daemon=True).start()
+        threading.Thread(target=loop, daemon=True).start()
+
+    # ---------- relationships
+    def relation(self, onion, key):
+        """Who is this (already authenticated) peer to us? None = stranger."""
+        st = self.store
+        if onion in st.d["blocked"]:
+            return "blocked"
+        c = st.contacts.get(onion)
+        if c:
+            if c.get("key") and c["key"] != key:
+                return "badkey"
+            return "contact" if c.get("key") else "unbound"
+        for p in st.pools.values():
+            for m in p["members"]:
+                if m["onion"] == onion and m.get("key") == key:
+                    return "pool"
+        return None
+
+    # ---------- connections
+    def handle_inbound(self, s):
+        conn = Conn(self, s, outbound=False)
+        try:
+            s.settimeout(90)
+            nonce = secrets.token_hex(16)
+            conn.send({"t": "hello", "v": VERSION, "onion": self.onion, "key": b64(self.pub), "nonce": nonce,
+                       "name": self.store.d["name"]})
+            a = conn.read()
+            if not a or a.get("t") != "auth":
+                return conn.close()
+            peer, key = str(a.get("onion", "")), str(a.get("key", ""))
+            msg = f"shoreline-auth|{nonce}|{self.onion}|{peer}".encode()
+            if not peer or not self.check_sig(key, a.get("sig", ""), msg):
+                return conn.close("bad signature")
+            rel = self.relation(peer, key)
+            if rel in ("blocked", "badkey"):
+                return conn.close("refused")
+            if rel in (None, "unbound"):
+                req = a.get("req")
+                if req is not None and rel is None:
+                    with self.store.lock:
+                        if len(self.store.d["requests"]) < 50:
+                            self.store.d["requests"][peer] = {"onion": peer, "key": key, "name": safe_text(a.get("name"), 64),
+                                                              "msg": safe_text(req, 200), "at": now()}
+                            self.store.save()
+                    self.event({"e": "request", "name": safe_text(a.get("name"), 64)})
+                    self.notify("Shoreline", f"{safe_text(a.get('name'), 64)} wants to add you as a contact.", "service-login")
+                    conn.send({"t": "pending"})
+                return conn.close()
+            conn.peer, conn.key, conn.rel = peer, key, rel
+            conn.send({"t": "ok"})
+            self.attach(conn)
+        except Exception as e:
+            log("incoming connection dropped:", e)
+            conn.close(str(e))
+
+    def connect_out(self, onion, req=None):
+        s = self.socks_connect(onion)
+        conn = Conn(self, s, outbound=True)
+        s.settimeout(90)
+        h = conn.read()
+        if not h or h.get("t") != "hello" or h.get("onion") != onion:
+            conn.close("wrong hello")
+            raise ConnectionError("unexpected answer")
+        key = str(h.get("key", ""))
+        with self.store.lock:
+            c = self.store.contacts.get(onion)
+            if c is not None:
+                if c.get("key") and c["key"] != key:
+                    conn.close("key changed")
+                    raise ConnectionError("this contact's key changed; refusing")
+                if not c.get("key"):
+                    if c.get("claimed") and c["claimed"] != key:
+                        # someone sent us a request pretending to be this onion
+                        conn.close()
+                        raise ConnectionError("contact request didn't match the real onion")
+                    c["key"] = key                      # Tor-authenticated: this IS their key
+                    c.pop("claimed", None)
+                    self.store.save()
+            else:
+                for p in self.store.pools.values():
+                    for m in p["members"]:
+                        if m["onion"] == onion and m.get("key") and m["key"] != key:
+                            conn.close("key changed")
+                            raise ConnectionError("Tidepool member's key doesn't match")
+        sig = self.sign(f"shoreline-auth|{h.get('nonce', '')}|{onion}|{self.onion}".encode())
+        a = {"t": "auth", "onion": self.onion, "key": b64(self.pub), "sig": sig, "name": self.store.d["name"]}
+        if req is not None:
+            a["req"] = req
+        conn.send(a)
+        r = conn.read()
+        if not r or r.get("t") != "ok":
+            conn.close()
+            return (r or {}).get("t", "refused")
+        conn.peer, conn.key, conn.rel = onion, key, self.relation(onion, key) or "pool"
+        self.attach(conn)
+        return "ok"
+
+    def attach(self, conn):
+        with self.lock:
+            old = self.conns.get(conn.peer)
+            if old and old.alive:
+                # two connections at once: keep the one opened by the smaller onion
+                keep_new = (conn.outbound and self.onion < conn.peer) or (not conn.outbound and conn.peer < self.onion)
+                if not keep_new:
+                    conn.close()
+                    return
+                old.close()
+            was_online = self.is_online(conn.peer)
+            self.conns[conn.peer] = conn
+        # Any working connection with a contact means the request was accepted
+        # (they only connect to people they've accepted), whoever dialled first.
+        with self.store.lock:
+            po = self.store.d.get("pending_out", [])
+            if any(r["onion"] == conn.peer for r in po):
+                self.store.d["pending_out"] = [r for r in po if r["onion"] != conn.peer]
+                self.store.save()
+        conn.send(self.status_msg())
+        threading.Thread(target=conn.read_loop, daemon=True).start()
+        for item in self.store.d["outbox"]:
+            if item["to"] == conn.peer:
+                item["sent"] = 0                    # new connection: resend anything not yet acknowledged
+        self.flush_outbox(conn.peer)
+        for fid, fi in list(self.store.d["files_in"].items()):
+            if fi["from"] == conn.peer and fi["state"] == "downloading":
+                self.request_file(fid)              # pick up an interrupted download where it stopped
+        if not was_online:
+            self.wake.set()
+
+    def detach(self, conn):
+        with self.lock:
+            if self.conns.get(conn.peer) is conn:
+                del self.conns[conn.peer]
+                self.peer_status.pop(conn.peer, None)
+                self.event({"e": "presence"})
+
+    def is_online(self, onion):
+        c = self.conns.get(onion)
+        return bool(c and c.alive and self.peer_status.get(onion, {}).get("st", "online") != "offline")
+
+    def status_msg(self):
+        st = self.store.d["status"]
+        return {"t": "status", "st": "offline" if (st == "invisible" or self.locked) else st, "pm": self.store.d["pm"],
+                "np": self.np if self.store.d["settings"].get("nowplaying") else "", "name": self.store.d["name"]}
+
+    def broadcast_status(self):
+        for c in list(self.conns.values()):
+            c.send(self.status_msg())
+
+    # ---------- incoming messages
+    def on_message(self, conn, m):
+        t = m.get("t")
+        peer = conn.peer
+        if t in ("file", "file-get", "file-chunk", "file-end", "file-gone"):
+            return self.on_file(conn, m)
+        if t in ("pool", "pool-leave") and m.get("id"):
+            conn.send({"t": "ack", "id": str(m["id"])[:40]})
+        if t == "status":
+            first = peer not in self.peer_status
+            self.peer_status[peer] = {"st": str(m.get("st", "online"))[:12], "pm": safe_text(m.get("pm"), 140),
+                                      "np": safe_text(m.get("np"), 140), "name": safe_text(m.get("name"), 64)}
+            if peer in self.store.contacts and m.get("name") and not self.store.contacts[peer].get("nick"):
+                self.store.contacts[peer]["name"] = safe_text(m.get("name"), 64)
+            if first and self.peer_status[peer]["st"] != "offline" and peer in self.store.contacts \
+                    and now() - self.started > 45:
+                nm = self.display_name(peer)
+                self.event({"e": "signin", "name": nm, "onion": peer})
+                if self.store.d["settings"].get("signin_sounds", True):
+                    self.notify(f"{nm} has just signed in", self.peer_status[peer]["pm"] or "Say hi in your Cove", "service-login")
+            self.event({"e": "presence"})
+        elif t == "msg":
+            mid = str(m.get("id", ""))[:40]
+            conn.send({"t": "ack", "id": mid})
+            if not mid or mid in self.seen_ids:
+                return
+            self.seen_ids = (self.seen_ids + [mid])[-3000:]
+            gid = m.get("pool")
+            if gid:
+                p = self.store.pools.get(gid)
+                if not p or peer not in [x["onion"] for x in p["members"]]:
+                    return
+                key = "p:" + gid
+            else:
+                if conn.rel != "contact":
+                    return
+                key = "c:" + peer
+            text = safe_text(m.get("text"))
+            self.add_line(key, {"id": mid, "from": peer, "name": self.display_name(peer), "text": text,
+                                "ts": now(), "kind": "msg"})
+            if now() - self.app_seen > 4:
+                self.notify(self.display_name(peer) + (" in " + self.store.pools[gid]["name"] if gid else ""),
+                            text[:120], "message-new-instant")
+        elif t == "ack":
+            self.ack(peer, str(m.get("id", "")))
+        elif t == "nudge":
+            if conn.rel != "contact" or now() - self.last_nudge_in.get(peer, 0) < NUDGE_GAP:
+                return
+            self.last_nudge_in[peer] = now()
+            nm = self.display_name(peer)
+            self.add_line("c:" + peer, {"id": secrets.token_hex(8), "from": peer, "name": nm,
+                                        "text": f"{nm} just sent you a nudge!", "ts": now(), "kind": "nudge"})
+            self.event({"e": "nudge", "key": "c:" + peer, "name": nm})
+            self.notify("Nudge!", f"{nm} just sent you a nudge!", "window-attention")
+        elif t == "pool":
+            if conn.rel != "contact":
+                return
+            gid = str(m.get("gid", ""))[:40]
+            members = []
+            for x in (m.get("members") or [])[:MAX_POOL]:
+                if isinstance(x, dict) and x.get("onion") and x.get("key"):
+                    members.append({"onion": str(x["onion"])[:80], "key": str(x["key"])[:80], "name": safe_text(x.get("name"), 64)})
+            if gid and members:
+                with self.store.lock:
+                    new = gid not in self.store.pools
+                    self.store.pools[gid] = {"gid": gid, "name": safe_text(m.get("name"), 48) or "Tidepool", "members": members,
+                                             "by": peer}
+                    self.store.save()
+                if new:
+                    self.add_line("p:" + gid, {"id": secrets.token_hex(8), "from": "", "name": "",
+                                               "text": f"{self.display_name(peer)} added you to this Tidepool.", "ts": now(), "kind": "sys"})
+                    self.notify("New Tidepool", f"{self.display_name(peer)} added you to {self.store.pools[gid]['name']}", "message-new-instant")
+                self.event({"e": "pools"})
+        elif t == "pool-leave":
+            gid = str(m.get("gid", ""))
+            p = self.store.pools.get(gid)
+            if p:
+                with self.store.lock:
+                    p["members"] = [x for x in p["members"] if x["onion"] != peer]
+                    self.store.save()
+                self.add_line("p:" + gid, {"id": secrets.token_hex(8), "from": "", "name": "",
+                                           "text": f"{self.display_name(peer)} left the Tidepool.", "ts": now(), "kind": "sys"})
+        elif t == "accepted":
+            self.event({"e": "presence"})
+
+    # ---------- files
+    def send_file(self, key, path):
+        path = os.path.realpath(os.path.expanduser(str(path or "")))
+        if not os.path.isfile(path):
+            return {"ok": False, "error": "That file couldn't be found."}
+        size = os.path.getsize(path)
+        if size > MAX_FILE:
+            return {"ok": False, "error": "Files can be up to 100 MB."}
+        if size == 0:
+            return {"ok": False, "error": "That file is empty."}
+        if key.startswith("c:"):
+            onion = key[2:]
+            if onion not in self.store.contacts:
+                return {"ok": False, "error": "Not a contact."}
+            targets, gid = [onion], None
+        else:
+            gid = key[2:]
+            p = self.store.pools.get(gid)
+            if not p:
+                return {"ok": False, "error": "No such Tidepool."}
+            targets = [m["onion"] for m in p["members"] if m["onion"] != self.onion]
+        fid = secrets.token_hex(12)
+        name = safe_name(os.path.basename(path))
+        outdir = os.path.join(DATA, "outgoing", fid)
+        os.makedirs(outdir, mode=0o700, exist_ok=True)
+        copy = os.path.join(outdir, name)
+        shutil.copyfile(path, copy)
+        cleaned = False
+        if os.path.splitext(name)[1].lower() in CLEAN_EXT and shutil.which("mat2"):
+            try:   # remove hidden info (location, camera, author…) before it leaves this computer
+                cleaned = subprocess.run(["mat2", "--inplace", copy], capture_output=True, timeout=120).returncode == 0
+            except Exception:
+                cleaned = False
+        size = os.path.getsize(copy)
+        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        info = {"fid": fid, "name": name, "size": size, "mime": mime, "sha": sha256_file(copy), "path": copy,
+                "targets": targets, "cleaned": cleaned, "state": "sent", "at": now()}
+        with self.store.lock:
+            self.store.d["files_out"][fid] = info
+            self.store.save()
+        self.add_line(key, {"id": fid, "from": self.onion, "name": self.store.d["name"], "text": name, "ts": now(),
+                            "kind": "file", "mine": True, "pending": list(targets)})
+        msg = {"t": "file", "id": fid, "name": name, "size": size, "mime": mime, "sha": info["sha"], "cleaned": cleaned}
+        if gid:
+            msg["pool"] = gid
+        for o in targets:
+            self.queue(o, msg)
+        return {"ok": True, "cleaned": cleaned}
+
+    def request_file(self, fid):
+        fi = self.store.d["files_in"].get(fid)
+        c = fi and self.conns.get(fi["from"])
+        if not fi:
+            return {"ok": False, "error": "No such file."}
+        fi["state"] = "downloading"
+        if c:
+            got = os.path.getsize(fi["part"]) if os.path.exists(fi["part"]) else 0
+            fi["got"] = got
+            c.send({"t": "file-get", "fid": fid, "off": got})
+        self.store.save()
+        self.event({"e": "line"})
+        return {"ok": True}
+
+    def _stream(self, conn, fid, off):
+        f = self.store.d["files_out"].get(fid)
+        try:
+            with open(f["path"], "rb") as fh:
+                fh.seek(off)
+                while conn.alive:
+                    b = fh.read(CHUNK)
+                    if not b:
+                        break
+                    if not conn.send({"t": "file-chunk", "fid": fid, "off": off, "data": b64(b)}):
+                        return
+                    off += len(b)
+            conn.send({"t": "file-end", "fid": fid})
+        except Exception as e:
+            log("file send stopped:", e)
+            conn.send({"t": "file-gone", "fid": fid})
+
+    def on_file(self, conn, m):
+        t, peer = m.get("t"), conn.peer
+        if t == "file":
+            fid = str(m.get("id", ""))[:40]
+            conn.send({"t": "ack", "id": fid})
+            if not fid or fid in self.store.d["files_in"]:
+                return
+            gid = m.get("pool")
+            if gid:
+                p = self.store.pools.get(gid)
+                if not p or peer not in [x["onion"] for x in p["members"]]:
+                    return
+                key = "p:" + gid
+            else:
+                if conn.rel != "contact":
+                    return
+                key = "c:" + peer
+            try:
+                size = int(m.get("size", 0))
+            except Exception:
+                return
+            if size <= 0 or size > MAX_FILE:
+                return
+            name = safe_name(m.get("name"))
+            part = os.path.join(DATA, "incoming", fid + ".part")
+            os.makedirs(os.path.dirname(part), mode=0o700, exist_ok=True)
+            fi = {"fid": fid, "from": peer, "key": key, "name": name, "size": size, "sha": str(m.get("sha", ""))[:64],
+                  "mime": str(m.get("mime", ""))[:80], "cleaned": bool(m.get("cleaned")), "part": part, "got": 0,
+                  "state": "offered", "path": "", "at": now()}
+            with self.store.lock:
+                self.store.d["files_in"][fid] = fi
+                self.store.save()
+            self.add_line(key, {"id": fid, "from": peer, "name": self.display_name(peer), "text": name, "ts": now(), "kind": "file"})
+            if size <= AUTO_DOWNLOAD:
+                self.request_file(fid)
+            if now() - self.app_seen > 4:
+                self.notify(self.display_name(peer), f"sent you a file: {name}", "message-new-instant")
+        elif t == "file-get":
+            fid = str(m.get("fid", ""))
+            f = self.store.d["files_out"].get(fid)
+            if not f or peer not in f["targets"] or not os.path.exists(f["path"]):
+                conn.send({"t": "file-gone", "fid": fid})
+                return
+            off = max(0, min(int(m.get("off", 0) or 0), f["size"]))
+            threading.Thread(target=self._stream, args=(conn, fid, off), daemon=True).start()
+        elif t == "file-chunk":
+            fi = self.store.d["files_in"].get(str(m.get("fid", "")))
+            if not fi or fi["from"] != peer or fi["state"] != "downloading":
+                return
+            try:
+                data = unb64(m.get("data", ""))
+            except Exception:
+                return
+            have = os.path.getsize(fi["part"]) if os.path.exists(fi["part"]) else 0
+            if int(m.get("off", -1)) != have or have + len(data) > fi["size"]:
+                return
+            with open(fi["part"], "ab") as fh:
+                fh.write(data)
+            before = fi["got"]
+            fi["got"] = have + len(data)
+            if fi["got"] // (256 * 1024) != before // (256 * 1024):
+                self.event({"e": "line", "key": fi["key"]})
+        elif t == "file-end":
+            fi = self.store.d["files_in"].get(str(m.get("fid", "")))
+            if not fi or fi["from"] != peer or fi["state"] != "downloading":
+                return
+            if not os.path.exists(fi["part"]) or os.path.getsize(fi["part"]) != fi["size"] or sha256_file(fi["part"]) != fi["sha"]:
+                fi["state"] = "failed"
+                try:
+                    os.unlink(fi["part"])
+                except Exception:
+                    pass
+            else:
+                dest_dir = downloads_dir()
+                root_, ext = os.path.splitext(fi["name"])
+                dest, n = os.path.join(dest_dir, fi["name"]), 2
+                while os.path.exists(dest):
+                    dest = os.path.join(dest_dir, f"{root_} ({n}){ext}")
+                    n += 1
+                shutil.move(fi["part"], dest)
+                fi["path"], fi["state"], fi["got"] = dest, "done", fi["size"]
+            with self.store.lock:
+                self.store.save()
+            self.event({"e": "line", "key": fi["key"]})
+        elif t == "file-gone":
+            fi = self.store.d["files_in"].get(str(m.get("fid", "")))
+            if fi and fi["from"] == peer and fi["state"] != "done":
+                fi["state"] = "failed"
+                self.store.save()
+                self.event({"e": "line", "key": fi["key"]})
+
+    def file_view(self, fid):
+        f = self.store.d["files_in"].get(fid) or self.store.d["files_out"].get(fid)
+        if not f:
+            return None
+        return {"name": f["name"], "size": f["size"], "mime": f.get("mime", ""), "state": f.get("state", ""),
+                "got": f.get("got", f["size"]), "path": f.get("path", ""), "cleaned": bool(f.get("cleaned"))}
+
+    # ---------- conversations
+    def display_name(self, onion):
+        c = self.store.contacts.get(onion)
+        if c:
+            return c.get("nick") or c.get("name") or onion[:8]
+        ps = self.peer_status.get(onion)
+        if ps and ps.get("name"):
+            return ps["name"]
+        for p in self.store.pools.values():
+            for m in p["members"]:
+                if m["onion"] == onion:
+                    return m.get("name") or onion[:8]
+        return onion[:8]
+
+    def add_line(self, key, line):
+        with self.lock:
+            self.conv.setdefault(key, []).append(line)
+            self.conv[key] = self.conv[key][-500:]
+            if not line.get("mine"):
+                self.unread[key] = self.unread.get(key, 0) + 1
+        if self.store.d["settings"].get("history") and MODE != "session":
+            hd = os.path.join(DATA, "history")
+            os.makedirs(hd, mode=0o700, exist_ok=True)
+            fn = os.path.join(hd, hashlib.sha256(key.encode()).hexdigest()[:24] + ".jsonl")
+            with open(fn, "a") as f:
+                f.write(json.dumps({"key": key, **line}) + "\n")
+            os.chmod(fn, 0o600)
+        self.event({"e": "line", "key": key})
+
+    def _load_history(self):
+        if MODE == "session" or not self.store.d["settings"].get("history"):
+            return
+        hd = os.path.join(DATA, "history")
+        if not os.path.isdir(hd):
+            return
+        for fn in os.listdir(hd):
+            try:
+                with open(os.path.join(hd, fn)) as f:
+                    lines = [json.loads(x) for x in f if x.strip()][-200:]
+                for ln in lines:
+                    self.conv.setdefault(ln.pop("key"), []).append(ln)
+            except Exception:
+                pass
+
+    def event(self, ev):
+        with self.lock:
+            self.seq += 1
+            self.events.append((self.seq, ev))
+            self.events = self.events[-300:]
+
+    # ---------- sending
+    def queue(self, onion, msg):
+        with self.store.lock:
+            self.store.d["outbox"].append({"to": onion, "msg": msg, "at": now()})
+            self.store.d["outbox"] = self.store.d["outbox"][-2000:]
+            if MODE != "session":
+                self.store.save()
+        if onion in self.conns:
+            self.flush_outbox(onion)
+        else:
+            self.wake.set()
+
+    def flush_outbox(self, onion):
+        c = self.conns.get(onion)
+        if not c:
+            return
+        for item in list(self.store.d["outbox"]):
+            if item["to"] == onion and (now() - item.get("sent", 0)) > 30:
+                item["sent"] = now()
+                c.send(item["msg"])
+
+    def ack(self, onion, mid):
+        with self.store.lock:
+            ob = self.store.d["outbox"]
+            self.store.d["outbox"] = [i for i in ob if not (i["to"] == onion and i["msg"].get("id") == mid)]
+            if len(ob) != len(self.store.d["outbox"]):
+                if MODE != "session":
+                    self.store.save()
+                for lines in self.conv.values():
+                    for ln in lines:
+                        if ln.get("id") == mid and ln.get("mine"):
+                            pend = ln.get("pending", [])
+                            if onion in pend:
+                                pend.remove(onion)
+                            ln["pending"] = pend
+                self.event({"e": "line"})
+
+    def send_text(self, key, text):
+        text = safe_text(text).strip()
+        if not text:
+            return {"ok": False, "error": "Nothing to send."}
+        mid = secrets.token_hex(12)
+        if key.startswith("c:"):
+            onion = key[2:]
+            if onion not in self.store.contacts:
+                return {"ok": False, "error": "Not a contact."}
+            targets = [onion]
+            msg = {"t": "msg", "id": mid, "text": text}
+        else:
+            gid = key[2:]
+            p = self.store.pools.get(gid)
+            if not p:
+                return {"ok": False, "error": "No such Tidepool."}
+            targets = [m["onion"] for m in p["members"] if m["onion"] != self.onion]
+            msg = {"t": "msg", "id": mid, "text": text, "pool": gid}
+        self.add_line(key, {"id": mid, "from": self.onion, "name": self.store.d["name"], "text": text, "ts": now(),
+                            "kind": "msg", "mine": True, "pending": list(targets)})
+        for o in targets:
+            self.queue(o, msg)
+        return {"ok": True}
+
+    def nudge(self, onion):
+        if onion not in self.store.contacts:
+            return {"ok": False, "error": "Not a contact."}
+        wait = NUDGE_GAP - (now() - self.last_nudge_out.get(onion, 0))
+        if wait > 0:
+            return {"ok": False, "error": f"Easy there! You can nudge {self.display_name(onion)} again in {int(wait) + 1}s."}
+        if not self.is_online(onion):
+            return {"ok": False, "error": f"{self.display_name(onion)} is offline. Nudges only work when they're signed in."}
+        self.last_nudge_out[onion] = now()
+        self.conns[onion].send({"t": "nudge", "id": secrets.token_hex(8)})
+        self.add_line("c:" + onion, {"id": secrets.token_hex(8), "from": self.onion, "name": self.store.d["name"],
+                                     "text": "You have just sent a nudge!", "ts": now(), "kind": "nudge", "mine": True})
+        return {"ok": True}
+
+    # ---------- link manager: keep connections to contacts, reach pool members when needed
+    def link_loop(self):
+        backoff = {}
+        while True:
+            self.wake.wait(timeout=20)
+            self.wake.clear()
+            if not self.tor_ready or not self.onion:
+                continue
+            targets = set(o for o, c in self.store.contacts.items() if o not in self.store.d["blocked"])
+            targets |= set(i["to"] for i in self.store.d["outbox"])
+            for req in self.store.d.get("pending_out", []):
+                targets.add(req["onion"])
+            for o in targets:
+                if o in self.conns or o == self.onion:
+                    continue
+                b = backoff.get(o, (0, 15))
+                if now() < b[0]:
+                    continue
+                threading.Thread(target=self._try_link, args=(o, backoff), daemon=True).start()
+                backoff[o] = (now() + 600, b[1])    # placeholder until the attempt finishes
+
+    def _try_link(self, onion, backoff):
+        req = None
+        for r in self.store.d.get("pending_out", []):
+            if r["onion"] == onion:
+                req = r.get("msg", "")
+        try:
+            res = self.connect_out(onion, req=req)
+            if res == "pending":
+                log("request delivered to", onion[:12])
+                with self.store.lock:
+                    for r in self.store.d.get("pending_out", []):
+                        if r["onion"] == onion:
+                            r["delivered"] = True
+                    self.store.save()
+                backoff[onion] = (now() + 120, 15)
+            elif res == "ok":
+                with self.store.lock:
+                    self.store.d["pending_out"] = [r for r in self.store.d.get("pending_out", []) if r["onion"] != onion]
+                    self.store.save()
+                backoff[onion] = (0, 15)
+            else:
+                backoff[onion] = (now() + 120, 15)
+        except Exception as e:
+            step = min(backoff.get(onion, (0, 15))[1] * 2, 300)
+            backoff[onion] = (now() + step, step)
+            self.last_error[onion] = f"{time.strftime('%H:%M:%S')} {e}"
+            log(f"couldn't reach {onion[:16]}…: {e} (trying again in {step}s)")
+
+    # ---------- now playing (Lagoon)
+    def nowplaying_loop(self):
+        sock = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "lagoon-mpv.sock")
+        while True:
+            np = ""
+            if self.store.d["settings"].get("nowplaying") and os.path.exists(sock):
+                try:
+                    s = socket.socket(socket.AF_UNIX)
+                    s.settimeout(1)
+                    s.connect(sock)
+                    s.sendall(b'{"command":["get_property","media-title"],"request_id":7}\n'
+                              b'{"command":["get_property","pause"],"request_id":8}\n')
+                    data = b""
+                    t0 = now()
+                    while data.count(b"request_id") < 2 and now() - t0 < 1:
+                        data += s.recv(4096)
+                    s.close()
+                    title, paused = "", True
+                    for ln in data.decode(errors="replace").splitlines():
+                        try:
+                            j = json.loads(ln)
+                        except Exception:
+                            continue
+                        if j.get("request_id") == 7:
+                            title = j.get("data") or ""
+                        if j.get("request_id") == 8:
+                            paused = j.get("data") is True
+                    np = "" if paused else safe_text(title, 120)
+                except Exception:
+                    np = ""
+            if np != self.np:
+                self.np = np
+                self.broadcast_status()
+            time.sleep(15)
+
+    # ---------- notifications & sounds
+    def notify(self, title, body, sound=None):
+        if self.locked:
+            return
+        try:
+            subprocess.Popen(["notify-send", "-a", "Shoreline", "-i", "org.veil.shoreline", title, body],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+        if sound:
+            f = f"/usr/share/sounds/veil/stereo/{sound}.oga"
+            for player in ("pw-play", "paplay", "ogg123"):
+                if shutil.which(player) and os.path.exists(f):
+                    subprocess.Popen([player, f], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    break
+
+    # ---------- API for the app
+    def api(self, req):
+        cmd = req.get("cmd")
+        st = self.store
+        if cmd == "poll":
+            self.app_seen = now()
+            since = int(req.get("since", 0))
+            with self.lock:
+                evs = [e for s, e in self.events if s > since]
+            return {"seq": self.seq, "events": evs, "state": self.state()}
+        if cmd == "state":
+            return self.state()
+        if cmd == "conv":
+            key = str(req.get("key", ""))
+            with self.lock:
+                self.unread.pop(key, None)
+                lines = list(self.conv.get(key, []))[-300:]
+            out = []
+            for ln in lines:
+                item = {**ln, "pending": len(ln.get("pending", []))}
+                if ln.get("kind") == "file":
+                    item["file"] = self.file_view(ln.get("id"))
+                out.append(item)
+            return {"key": key, "lines": out}
+        if cmd == "send-file":
+            return self.send_file(str(req.get("key", "")), req.get("path", ""))
+        if cmd == "file-accept":
+            return self.request_file(str(req.get("fid", "")))
+        if cmd == "send":
+            return self.send_text(str(req.get("key", "")), req.get("text", ""))
+        if cmd == "nudge":
+            return self.nudge(str(req.get("onion", "")))
+        if cmd == "add":
+            onion = str(req.get("id", "")).strip().lower()
+            for pre in ("shoreline:", "http://", "https://"):
+                if onion.startswith(pre):
+                    onion = onion[len(pre):]
+            onion = onion.replace(" ", "").replace("-", "").rstrip("/")
+            if not onion.endswith(".onion") and MODE != "direct":
+                onion += ".onion"
+            if MODE != "direct" and (len(onion) != 62 or not all(ch in "abcdefghijklmnopqrstuvwxyz234567" for ch in onion[:56])):
+                return {"ok": False, "error": "That doesn't look like a Shoreline ID. It's 56 letters and numbers."}
+            if onion == self.onion:
+                return {"ok": False, "error": "That's your own ID."}
+            with st.lock:
+                # the name you type is a placeholder; once they connect, their own chosen name shows
+                st.contacts.setdefault(onion, {"onion": onion, "name": safe_text(req.get("name"), 64).strip() or onion[:8],
+                                               "key": None, "verified": False, "added": now()})
+                st.d.setdefault("pending_out", [])
+                st.d["pending_out"] = [r for r in st.d["pending_out"] if r["onion"] != onion]
+                st.d["pending_out"].append({"onion": onion, "msg": safe_text(req.get("msg"), 200), "delivered": False})
+                if onion in st.d["blocked"]:
+                    st.d["blocked"].remove(onion)
+                st.save()
+            self.wake.set()
+            return {"ok": True}
+        if cmd == "accept":
+            onion = str(req.get("onion", ""))
+            with st.lock:
+                r = st.d["requests"].pop(onion, None)
+                if not r:
+                    return {"ok": False, "error": "No such request."}
+                st.contacts[onion] = {"onion": onion, "name": r["name"] or onion[:8], "key": None, "claimed": r["key"],
+                                      "verified": False, "added": now()}
+                st.save()
+            self.wake.set()
+            return {"ok": True}
+        if cmd in ("decline", "block"):
+            onion = str(req.get("onion", ""))
+            with st.lock:
+                st.d["requests"].pop(onion, None)
+                if cmd == "block":
+                    st.contacts.pop(onion, None)
+                    if onion not in st.d["blocked"]:
+                        st.d["blocked"].append(onion)
+                st.save()
+            if cmd == "block" and onion in self.conns:
+                self.conns[onion].close()
+            return {"ok": True}
+        if cmd == "remove":
+            onion = str(req.get("onion", ""))
+            with st.lock:
+                st.contacts.pop(onion, None)
+                st.d["outbox"] = [i for i in st.d["outbox"] if i["to"] != onion]
+                st.save()
+            if onion in self.conns:
+                self.conns[onion].close()
+            return {"ok": True}
+        if cmd == "rename":
+            c = st.contacts.get(str(req.get("onion", "")))
+            if c:
+                c["nick"] = safe_text(req.get("nick"), 64)
+                st.save()
+            return {"ok": bool(c)}
+        if cmd == "words":
+            c = st.contacts.get(str(req.get("onion", "")))
+            if not c or not c.get("key"):
+                return {"ok": False, "error": "Connect once before verifying."}
+            h = hashlib.sha256(b"shoreline-verify|" + b"|".join(sorted([b64(self.pub).encode(), c["key"].encode()]))).digest()
+            return {"ok": True, "words": [WORDS[b] for b in h[:4]]}
+        if cmd == "verify":
+            c = st.contacts.get(str(req.get("onion", "")))
+            if c:
+                c["verified"] = bool(req.get("yes", True))
+                st.save()
+            return {"ok": bool(c)}
+        if cmd == "pool-create":
+            name = safe_text(req.get("name"), 48).strip() or "Tidepool"
+            picks = [o for o in (req.get("members") or []) if o in st.contacts and st.contacts[o].get("key")][:MAX_POOL - 1]
+            if not picks:
+                return {"ok": False, "error": "Pick at least one contact you've connected with."}
+            gid = secrets.token_hex(12)
+            members = [{"onion": self.onion, "key": b64(self.pub), "name": st.d["name"]}] + \
+                      [{"onion": o, "key": st.contacts[o]["key"], "name": self.display_name(o)} for o in picks]
+            with st.lock:
+                st.pools[gid] = {"gid": gid, "name": name, "members": members, "by": self.onion}
+                st.save()
+            for o in picks:
+                self.queue(o, {"t": "pool", "id": secrets.token_hex(8), "gid": gid, "name": name, "members": members})
+            self.add_line("p:" + gid, {"id": secrets.token_hex(8), "from": "", "name": "", "text": f"You made the Tidepool \"{name}\".",
+                                       "ts": now(), "kind": "sys", "mine": True})
+            return {"ok": True, "key": "p:" + gid}
+        if cmd == "pool-leave":
+            gid = str(req.get("gid", ""))
+            p = st.pools.get(gid)
+            if p:
+                for m in p["members"]:
+                    if m["onion"] != self.onion:
+                        self.queue(m["onion"], {"t": "pool-leave", "id": secrets.token_hex(8), "gid": gid})
+                with st.lock:
+                    st.pools.pop(gid, None)
+                    st.save()
+            return {"ok": True}
+        if cmd == "set":
+            with st.lock:
+                for k in ("name", "pm"):
+                    if k in req:
+                        v = safe_text(req[k], 64 if k == "name" else 140).strip()
+                        if k == "name" and not v:
+                            continue                    # a name can't be empty
+                        st.d[k] = v
+                if req.get("status") in ("online", "away", "busy", "invisible"):
+                    st.d["status"] = req["status"]
+                for k in ("theme", "history", "nowplaying", "signin_sounds", "wipe_on_panic"):
+                    if k in req:
+                        st.d["settings"][k] = req[k]
+                st.save()
+            self.broadcast_status()
+            return {"ok": True}
+        if cmd == "panic":
+            self.locked = True
+            self.broadcast_status()
+            if st.d["settings"].get("wipe_on_panic"):
+                with self.lock:
+                    self.conv.clear()
+                    self.unread.clear()
+            subprocess.Popen(["pkill", "-f", "plasmawindowed org.veil.shoreline"])
+            subprocess.Popen(["loginctl", "lock-session"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return {"ok": True}
+        if cmd == "unlock":
+            self.locked = False
+            self.broadcast_status()
+            return {"ok": True}
+        if cmd == "qr":
+            try:
+                import qrcode, qrcode.image.svg
+                out = os.path.join(RUN, "my-id.svg")
+                qrcode.make(self.my_id(), image_factory=qrcode.image.svg.SvgPathFillImage).save(out)
+                return {"ok": True, "path": out}
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
+        if cmd == "quit":
+            threading.Timer(0.2, lambda: os._exit(0)).start()
+            return {"ok": True}
+        return {"ok": False, "error": "unknown command"}
+
+    def state(self):
+        st = self.store
+        contacts = []
+        for o, c in st.contacts.items():
+            ps = self.peer_status.get(o, {})
+            online = self.is_online(o)
+            contacts.append({"onion": o, "name": self.display_name(o), "online": online,
+                             "status": ps.get("st", "online") if online else "offline", "pm": ps.get("pm", ""),
+                             "np": ps.get("np", ""), "verified": bool(c.get("verified")), "connected": bool(c.get("key")),
+                             "waiting": not online and any(r["onion"] == o for r in st.d.get("pending_out", [])),
+                             "error": "" if online else self.last_error.get(o, ""),
+                             "unread": self.unread.get("c:" + o, 0)})
+        contacts.sort(key=lambda x: (not x["online"], x["name"].lower()))
+        pools = [{"gid": g, "name": p["name"], "members": [{"onion": m["onion"], "name": self.display_name(m["onion"]) if m["onion"] != self.onion else st.d["name"],
+                                                            "online": m["onion"] == self.onion or self.is_online(m["onion"])} for m in p["members"]],
+                  "unread": self.unread.get("p:" + g, 0)} for g, p in st.pools.items()]
+        return {"me": {"name": st.d["name"], "status": st.d["status"], "pm": st.d["pm"], "np": self.np, "id": self.my_id(),
+                       "onion": self.onion or "", "mode": MODE, "tor": {"ready": self.tor_ready, "progress": self.tor_progress,
+                                                                   "error": "" if self.tor_ready else self.tor_error}},
+                "contacts": contacts, "pools": pools, "requests": list(st.d["requests"].values()),
+                "settings": st.d["settings"], "locked": self.locked,
+                "outbox": len(st.d["outbox"])}
+
+    def serve_api(self):
+        path = os.path.join(RUN, "api.sock")
+        if os.path.exists(path):
+            os.unlink(path)
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(path)
+        os.chmod(path, 0o600)
+        srv.listen(16)
+
+        def client(s):
+            try:
+                f = s.makefile("rwb")
+                for line in f:
+                    try:
+                        res = self.api(json.loads(line))
+                    except Exception as e:
+                        res = {"ok": False, "error": str(e)}
+                    f.write((json.dumps(res) + "\n").encode())
+                    f.flush()
+            except Exception:
+                pass
+            finally:
+                s.close()
+
+        while True:
+            s, _ = srv.accept()
+            threading.Thread(target=client, args=(s,), daemon=True).start()
+
+    def mode_watch(self):
+        """Restart cleanly if Undertow switches into or out of a Private Session."""
+        if MODE == "direct":
+            return
+        while True:
+            time.sleep(20)
+            if detect_mode() != MODE:
+                log("privacy mode changed; restarting Shoreline")
+                if self.tor_proc:
+                    self.tor_proc.terminate()
+                os.execv(sys.executable, [sys.executable] + sys.argv)
+
+    def run(self):
+        threading.Thread(target=self.start_tor, daemon=True).start()
+        threading.Thread(target=self.link_loop, daemon=True).start()
+        threading.Thread(target=self.nowplaying_loop, daemon=True).start()
+        threading.Thread(target=self.mode_watch, daemon=True).start()
+        self.serve_api()
+
+
+class Conn:
+    def __init__(self, node, sock, outbound):
+        self.node, self.sock, self.outbound = node, sock, outbound
+        self.peer = self.key = self.rel = None
+        self.alive = True
+        self.buf = b""
+        self.wlock = threading.Lock()
+
+    def send(self, obj):
+        if not self.alive:
+            return False
+        try:
+            with self.wlock:
+                self.sock.sendall((json.dumps(obj) + "\n").encode())
+            return True
+        except Exception:
+            self.close()
+            return False
+
+    def read(self):
+        while b"\n" not in self.buf:
+            if len(self.buf) > MAX_LINE:
+                raise ConnectionError("line too long")
+            chunk = self.sock.recv(8192)
+            if not chunk:
+                raise ConnectionError("closed")
+            self.buf += chunk
+        line, self.buf = self.buf.split(b"\n", 1)
+        try:
+            obj = json.loads(line)
+            return obj if isinstance(obj, dict) else None
+        except Exception:
+            return None
+
+    def read_loop(self):
+        self.sock.settimeout(None)
+        ka = threading.Thread(target=self._keepalive, daemon=True)
+        ka.start()
+        try:
+            while self.alive:
+                m = self.read()
+                if m and m.get("t") != "ping":
+                    self.node.on_message(self, m)
+        except Exception:
+            pass
+        self.close()
+
+    def _keepalive(self):
+        while self.alive:
+            time.sleep(60)
+            self.send({"t": "ping"})
+
+    def close(self, why=None):
+        if not self.alive:
+            return
+        self.alive = False
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+        if self.peer:
+            self.node.detach(self)
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *a: os._exit(0))
+    lockf = os.path.join(RUN, "daemon.pid")
+    os.makedirs(RUN, mode=0o700, exist_ok=True)
+    try:
+        pid = int(open(lockf).read())
+        os.kill(pid, 0)
+        if pid != os.getpid():
+            print("Shoreline is already running.", file=sys.stderr)
+            sys.exit(0)
+    except Exception:
+        pass
+    open(lockf, "w").write(str(os.getpid()))
+    log("Shoreline starting in", MODE, "mode")
+    Node().run()

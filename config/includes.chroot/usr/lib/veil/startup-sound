@@ -1,0 +1,21 @@
+#!/bin/sh
+# Undertow: play startup music (or the Undertow login chime) when you log in.
+#   Turn it off:  touch ~/.config/veil/startup-sound-off
+#   Turn it on:   rm ~/.config/veil/startup-sound-off
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/veil"
+[ -e "$CONF/startup-sound-off" ] && exit 0
+[ -e /run/veil/private-session ] && exit 0
+
+sleep 2
+# Your own choice (Undertow Personalize) wins over the one built into the ISO
+MUSIC=$(ls "$CONF"/startup-music.* 2>/dev/null | head -n1)
+[ -n "$MUSIC" ] || MUSIC=$(ls /usr/share/veil/startup-music.* 2>/dev/null | head -n1)
+if [ -n "$MUSIC" ] && command -v mpv >/dev/null 2>&1; then
+  # First ~24 seconds, fading in and out
+  exec mpv --no-video --really-quiet --volume=60 --length=24 \
+       --af=afade=t=in:d=2,afade=t=out:st=19:d=5 "$MUSIC"
+fi
+
+CHIME=/usr/share/sounds/veil/stereo/desktop-login.oga
+if command -v pw-play >/dev/null 2>&1; then exec pw-play "$CHIME"; fi
+if command -v mpv >/dev/null 2>&1; then exec mpv --no-video --really-quiet "$CHIME"; fi

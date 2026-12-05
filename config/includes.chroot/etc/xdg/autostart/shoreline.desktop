@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Shoreline sign-in
+Comment=Sign in to Shoreline so friends can reach you
+Exec=shoreline start
+Icon=org.veil.shoreline
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=2

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Music
+Exec=lagoon-player
+Icon=multimedia-audio-player
+Terminal=false

@@ -1,0 +1,28 @@
+# Build the Undertow ISO on GitHub's computers (Actions tab > "Build the Undertow ISO" > Run workflow).
+# The ISO appears as a download on the run's page for 14 days. Takes about an hour.
+name: Build the Undertow ISO
+
+on:
+  workflow_dispatch:
+
+jobs:
+  iso:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make room
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache && df -h /
+      - name: Build inside Debian 13
+        run: |
+          docker run --rm --privileged -v "$PWD":/undertow -w /undertow debian:trixie bash -c '
+            set -e
+            printf "deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware\n" > /etc/apt/sources.list
+            rm -f /etc/apt/sources.list.d/*.sources
+            apt-get update -qq && apt-get install -y -qq live-build make sudo xz-utils python3 >/dev/null
+            bash build.sh'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: undertow-iso
+          path: "*.iso"
+          retention-days: 14

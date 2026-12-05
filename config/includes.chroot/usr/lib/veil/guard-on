@@ -1,0 +1,4 @@
+#!/bin/sh
+# Turn an Undertow Guard protection ON (no password needed: it only makes Undertow safer).
+case "${1:-}" in downloads|usb|sandbox|firewall|updates|ssh) exec /usr/lib/veil/guard-admin set "$1" on ;; esac
+echo "usage: guard-on downloads|usb|sandbox|firewall|updates|ssh" >&2; exit 2

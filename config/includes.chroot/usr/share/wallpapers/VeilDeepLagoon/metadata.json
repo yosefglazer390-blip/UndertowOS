@@ -1,0 +1,12 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Undertow"
+            }
+        ],
+        "Id": "VeilDeepLagoon",
+        "License": "CC-BY-SA-4.0",
+        "Name": "Deep Lagoon"
+    }
+}

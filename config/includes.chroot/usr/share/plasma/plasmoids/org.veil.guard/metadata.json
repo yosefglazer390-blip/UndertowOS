@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "System Information",
+        "Description": "Check and switch on Undertow's protections",
+        "Icon": "security-high",
+        "Id": "org.veil.guard",
+        "License": "GPL-3.0-or-later",
+        "Name": "Undertow Guard",
+        "Version": "0.10.2"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

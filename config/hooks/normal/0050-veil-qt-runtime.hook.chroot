@@ -1,0 +1,33 @@
+#!/bin/sh
+# Install the Qt 6 QML runtime + modules Lagoon Player and the privacy shield need,
+# plus Tor bridge transports and conntrack for Private Session.
+# Package names differ between Debian releases, so for each piece we install
+# the first candidate name that exists instead of failing the whole build.
+set -e
+export DEBIAN_FRONTEND=noninteractive
+
+pick() { # first existing package among the arguments
+  for p in "$@"; do
+    if apt-cache show "$p" >/dev/null 2>&1; then echo "$p"; return 0; fi
+  done
+  echo "veil hook: none of [$*] exist; skipping" >&2
+}
+
+PKGS="
+$(pick qml-qt6 qt6-declarative-dev-tools)
+$(pick qml6-module-qtquick)
+$(pick qml6-module-qtquick-window)
+$(pick qml6-module-qtquick-controls)
+$(pick qml6-module-qtquick-templates)
+$(pick qml6-module-qtquick-dialogs)
+$(pick qml6-module-qtcore)
+$(pick qml6-module-qt-labs-folderlistmodel)
+$(pick qml6-module-qtmultimedia)
+$(pick qt6-ffmpeg-multimedia-plugin qt6-multimedia-ffmpeg-plugin libqt6multimedia6-plugins)
+$(pick qml6-module-org-kde-plasma-plasma5support libplasma5support6 plasma5support)
+$(pick lyrebird obfs4proxy)
+$(pick snowflake-client)
+$(pick conntrack)
+"
+# shellcheck disable=SC2086
+apt-get install -y --no-install-recommends $PKGS

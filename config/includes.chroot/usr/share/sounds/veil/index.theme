@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=Undertow
+Comment=Glassy chimes, water drops and bubbles
+Inherits=ocean,freedesktop
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Run the Lynis security audit (read-only: it changes nothing).
+exec /usr/lib/veil/guard-admin audit

@@ -1,0 +1,29 @@
+#!/bin/sh
+# Flash games: install the Ruffle desktop player (official Linux build from
+# github.com/ruffle-rs) into /opt/ruffle, and add Flathub to the App Store.
+# Never fails the build: if the download doesn't work, veil-flash offers to
+# install Ruffle from Flathub the first time it's opened.
+set -e
+
+API="https://api.github.com/repos/ruffle-rs/ruffle/releases?per_page=5"
+URL=$(curl -fsSL --retry 3 "$API" 2>/dev/null \
+      | grep -o 'https://github.com/ruffle-rs/ruffle/releases/download/[^"]*linux-x86_64\.tar\.gz' | head -n1 || true)
+
+if [ -n "$URL" ] && curl -fL --retry 3 "$URL" -o /tmp/ruffle.tar.gz; then
+  rm -rf /opt/ruffle && install -d /opt/ruffle
+  tar -xzf /tmp/ruffle.tar.gz -C /opt/ruffle
+  rm -f /tmp/ruffle.tar.gz
+  BIN=$(find /opt/ruffle -maxdepth 2 -type f -name ruffle | head -n1)
+  if [ -n "$BIN" ]; then
+    chmod 0755 "$BIN"
+    ln -sf "$BIN" /usr/local/bin/ruffle
+    echo "veil: Ruffle installed from $URL"
+  fi
+else
+  echo "veil: WARNING: couldn't download Ruffle; it will be offered from Flathub on first use" >&2
+fi
+
+# Flathub: the App Store's main source of apps
+if command -v flatpak >/dev/null 2>&1; then
+  flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+fi

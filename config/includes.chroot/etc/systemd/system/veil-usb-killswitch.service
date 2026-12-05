@@ -1,0 +1,9 @@
+[Unit]
+Description=Undertow: power off instantly if the USB stick is pulled (Private Session)
+ConditionPathExists=/run/veil/private-session
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/veil/usb-killswitch
+Restart=always
+RestartSec=1

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Undertow startup sound
+Exec=/usr/lib/veil/startup-sound
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=2

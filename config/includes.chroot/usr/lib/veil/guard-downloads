@@ -1,0 +1,19 @@
+#!/bin/sh
+# guard-downloads on|off: make every user's Downloads folder "look, don't run".
+# Files there open normally, but can't be started as programs. Runs as root at boot.
+mode=${1:-on}
+if [ "$mode" = on ] && [ -r /etc/veil/guard.conf ] && grep -q '^downloads=off' /etc/veil/guard.conf; then mode=off; fi
+for h in /home/*; do
+  [ -d "$h" ] || continue
+  uid=$(stat -c %u "$h"); gid=$(stat -c %g "$h")
+  [ "$uid" -ge 1000 ] 2>/dev/null || continue
+  d="$h/Downloads"
+  if [ "$mode" = on ]; then
+    [ -d "$d" ] || install -d -o "$uid" -g "$gid" -m 755 "$d"
+    mountpoint -q "$d" || mount --bind "$d" "$d"
+    mount -o remount,bind,noexec,nosuid,nodev "$d"
+  else
+    while mountpoint -q "$d"; do umount "$d" || break; done
+  fi
+done
+exit 0

@@ -1,0 +1,74 @@
+#!/bin/sh
+# Undertow: start a Private Session (inspired by Tails). Runs as root.
+#
+#   private-session          switch on from the running desktop (via the shield / pkexec)
+#   private-session --boot   switch on during boot, before networking starts
+#                            (the "Undertow: Private Session" boot menu entry)
+#
+# In order (fail-closed: the firewall goes up FIRST):
+#   1. Tor-only firewall: nothing but Tor can reach the internet
+#   2. Random hardware (MAC) address; Bluetooth off; no time-server pings
+#   3. DNS only through Tor
+#   4. USB kill switch: pulling the USB stick powers off instantly
+#   5. Start Tor and mark the session so the desktop shows it
+#
+# There is no "stop": the session ends when you shut down, and because Undertow
+# is running from the USB stick, everything you did is wiped with the RAM.
+set -e
+
+STATE=/run/veil/private-session
+BOOT=0; [ "$1" = "--boot" ] && BOOT=1
+
+if [ ! -d /run/live/medium ]; then
+  echo "Private Session is only available when Undertow runs from the USB stick." >&2
+  exit 2
+fi
+if [ -e "$STATE" ]; then
+  echo "Private Session is already on."
+  exit 0
+fi
+[ "$(id -u)" -eq 0 ] || { echo "Must run as root (use: veil-privacy session)" >&2; exit 1; }
+
+mkdir -p /run/veil
+install -d -m 0700 -o debian-tor -g debian-tor /var/lib/tor-veil
+
+# 1. Firewall first, then drop existing connections made outside Tor
+nft -f /etc/veil/private.nft
+if command -v conntrack >/dev/null 2>&1; then conntrack -F >/dev/null 2>&1 || true; fi
+
+# 2. Random MAC for every connection; Bluetooth off; no NTP (it would leak outside Tor)
+cat > /etc/NetworkManager/conf.d/20-veil-private.conf <<'EOF'
+[connection]
+wifi.cloned-mac-address=random
+ethernet.cloned-mac-address=random
+EOF
+command -v rfkill >/dev/null 2>&1 && rfkill block bluetooth 2>/dev/null || true
+systemctl stop systemd-timesyncd.service 2>/dev/null || true
+systemctl mask --runtime systemd-timesyncd.service 2>/dev/null || true
+
+if [ "$BOOT" -eq 0 ]; then
+  # From the desktop: reconnect so the new MAC takes effect
+  nmcli general reload conf 2>/dev/null || systemctl reload NetworkManager || true
+  nmcli networking off || true
+  sleep 1
+  nmcli networking on || true
+fi
+
+# 3. DNS: stop using the encrypted Quad9 resolver; all lookups go through Tor
+mkdir -p /run/systemd/resolved.conf.d
+cat > /run/systemd/resolved.conf.d/99-veil-private.conf <<'EOF'
+[Resolve]
+DNS=127.0.0.1:5353
+DNSOverTLS=no
+DNSSEC=no
+Domains=~.
+EOF
+[ "$BOOT" -eq 0 ] && { systemctl restart systemd-resolved || true; }
+
+# 4 + 5. Mark the session, arm the USB kill switch, start Tor
+date -u +%s > "$STATE"
+chmod 644 "$STATE"
+systemctl start --no-block veil-usb-killswitch.service 2>/dev/null || true
+systemctl start --no-block veil-tor.service veil-tor-watch.service
+
+echo "Private Session is on. Connecting to Tor; this can take up to a minute."

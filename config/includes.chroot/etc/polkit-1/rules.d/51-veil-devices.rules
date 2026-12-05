@@ -1,0 +1,6 @@
+// The person at the keyboard can switch the camera on or off without a password.
+polkit.addRule(function (action, subject) {
+    if (action.id === "org.veil.camera-switch" && subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

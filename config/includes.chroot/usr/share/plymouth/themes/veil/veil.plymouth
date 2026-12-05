@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Undertow
+Description=Undertow boot splash: the Ω orb on slate
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/veil
+ScriptFile=/usr/share/plymouth/themes/veil/veil.script

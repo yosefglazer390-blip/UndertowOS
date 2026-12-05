@@ -1,0 +1,23 @@
+#!/bin/sh
+# Turn on Undertow's Everyday protection in the image.
+set -e
+
+# Firefox ESR reads system policies from these places
+install -d /etc/firefox/policies /usr/lib/firefox-esr/distribution
+cp /etc/firefox-esr/policies/policies.json /etc/firefox/policies/policies.json
+cp /etc/firefox-esr/policies/policies.json /usr/lib/firefox-esr/distribution/policies.json
+
+# Seed the blocklist now (the build has internet); it refreshes weekly after that.
+/usr/lib/veil/update-blocklist fetch --no-apply || true
+
+systemctl enable nftables.service
+systemctl enable systemd-resolved.service || true
+systemctl enable veil-hosts.service
+systemctl enable veil-blocklist.timer
+systemctl enable veil-netcheck.service
+systemctl enable veil-private-boot.service
+systemctl enable apparmor.service 2>/dev/null || true
+
+# Tor is only started by Private Session, never by default
+systemctl disable tor.service 2>/dev/null || true
+systemctl mask tor@default.service 2>/dev/null || true

@@ -1,0 +1,7 @@
+// Undertow Guard: turning protections ON, and the read-only audit, need no password
+// (they can only make Undertow safer). Turning one OFF still asks for the password.
+polkit.addRule(function (action, subject) {
+    if ((action.id === "org.veil.guard.on" || action.id === "org.veil.guard.audit") && subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

@@ -1,0 +1,12 @@
+[Unit]
+Description=Undertow: apply tracker and ad blocklist
+DefaultDependencies=no
+After=local-fs.target
+Before=systemd-resolved.service network-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/veil/update-blocklist apply
+
+[Install]
+WantedBy=sysinit.target

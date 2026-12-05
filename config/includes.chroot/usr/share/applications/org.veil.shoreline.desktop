@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Shoreline
+GenericName=Messenger
+Comment=Chat with friends directly over Tor: Coves for two, Tidepools for groups
+Exec=shoreline
+Icon=org.veil.shoreline
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=chat;messenger;msn;tidepool;cove;tor;p2p;

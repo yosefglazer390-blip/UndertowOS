@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "Online Services",
+        "Description": "Peer-to-peer messenger: Coves for two, Tidepools for groups",
+        "Icon": "org.veil.shoreline",
+        "Id": "org.veil.shoreline",
+        "License": "GPL-3.0-or-later",
+        "Name": "Shoreline",
+        "Version": "0.11"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

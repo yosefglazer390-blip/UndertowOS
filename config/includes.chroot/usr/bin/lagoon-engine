@@ -1,0 +1,188 @@
+#!/bin/sh
+# lagoon-engine: the audio engine behind Lagoon Player.
+# Plays through mpv (controlled over its JSON IPC socket) and reads tags with ffprobe.
+#
+#   lagoon-engine start                 make sure the mpv engine is running
+#   lagoon-engine send JSON...          send mpv commands, print replies
+#   lagoon-engine status                playback state as JSON lines (request ids 1-9)
+#   lagoon-engine play FILE|URL         load and play
+#   lagoon-engine eq on G1 ... G10      set the 10-band equaliser (dB, -12..12)
+#   lagoon-engine eq off
+#   lagoon-engine eq-test               check the equaliser and print what mpv says
+#   lagoon-engine scan DIR              path<TAB>title<TAB>artist<TAB>album<TAB>seconds<TAB>kbps
+#   lagoon-engine art FILE              print a path to the album art (embedded or folder.jpg)
+#   lagoon-engine prefs | set-pref KEY VALUE
+#   lagoon-engine ratings | rate FILE STARS
+#   lagoon-engine radio | devices
+#   lagoon-engine quit
+set -e
+
+RUN="${XDG_RUNTIME_DIR:-/tmp}"
+SOCK="$RUN/lagoon-mpv.sock"
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}/lagoon"
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/lagoon"
+PREFS="$CFG/prefs"
+RATINGS="$CFG/ratings"
+mkdir -p "$CFG" "$CACHE"
+touch "$PREFS" "$RATINGS"
+
+BANDS="32 64 125 250 500 1000 2000 4000 8000 16000"
+
+pref() { v=$(grep "^$1=" "$PREFS" 2>/dev/null | tail -n1 | cut -d= -f2-); [ -n "$v" ] && echo "$v" || echo "$2"; }
+set_pref() { grep -v "^$1=" "$PREFS" > "$PREFS.tmp" || true; echo "$1=$2" >> "$PREFS.tmp"; mv "$PREFS.tmp" "$PREFS"; }
+
+alive() { [ -S "$SOCK" ] && printf '{"command":["get_property","idle-active"]}\n' | socat -t 0.3 - "UNIX-CONNECT:$SOCK" >/dev/null 2>&1; }
+
+send() { # each argument is one JSON command
+  for c in "$@"; do printf '%s\n' "$c"; done | socat -t 0.4 - "UNIX-CONNECT:$SOCK" 2>/dev/null | grep -E '"request_id"|"error"' || true
+}
+
+# The equaliser is ten labelled peaking filters (ffmpeg "equalizer", one octave wide)
+# plus a preamp so boosted bands don't clip. Gains change live with af-command,
+# so dragging a slider never interrupts the music.
+eq_chain() { # 10 gains -> mpv filter list
+  chain="@eqpre:lavfi-volume=volume=$(preamp "$@")dB"; i=0
+  for f in $BANDS; do
+    i=$((i + 1)); g=$(gain_n $i "$@")
+    chain="$chain,@eq$i:lavfi-equalizer=f=$f:t=o:w=1:g=$g"
+  done
+  printf '%s' "$chain"
+}
+gain_n() { n=$1; shift; eval "g=\${$n:-0}"; case "$g" in ''|*[!0-9.-]*) g=0 ;; esac; printf '%s' "$g"; }
+preamp() { # minus the biggest boost, so the loudest band stays at 0 dB
+  m=0; for g in "$@"; do case "$g" in ''|*[!0-9.-]*) continue ;; esac
+    m=$(awk -v a="$m" -v b="$g" 'BEGIN{print (b>a)?b:a}'); done
+  awk -v m="$m" 'BEGIN{printf "%.1f", (m>0)?-m:0}'
+}
+eq_present() { send '{"command":["get_property","af"],"request_id":42}' | grep -q '"label":"eq1"'; }
+eq_set() { # gains... -> apply, live when the chain is already there
+  if eq_present; then
+    cmds="{\"command\":[\"af-command\",\"eqpre\",\"volume\",\"$(preamp "$@")dB\"]}"
+    i=0; for f in $BANDS; do i=$((i + 1))
+      cmds="$cmds
+{\"command\":[\"af-command\",\"eq$i\",\"g\",\"$(gain_n $i "$@")\"]}"; done
+    out=$(printf '%s\n' "$cmds" | socat -t 0.4 - "UNIX-CONNECT:$SOCK" 2>/dev/null || true)
+    echo "$out" > "$CACHE/eq.log"
+    if [ -n "$out" ] && ! echo "$out" | grep '"error"' | grep -qv '"success"'; then return 0; fi
+  fi
+  out=$(send "{\"command\":[\"af\",\"set\",\"$(json_str "$(eq_chain "$@")")\"],\"request_id\":43}")
+  echo "$out" >> "$CACHE/eq.log"; echo "$out"
+}
+
+json_str() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+
+start() {
+  alive && return 0
+  rm -f "$SOCK"
+  setsid veil-sandbox mpv mpv --idle=yes --no-video --force-window=no --audio-display=no --really-quiet \
+       --input-ipc-server="$SOCK" --volume="$(pref volume 70)" --replaygain=track \
+       >/dev/null 2>&1 < /dev/null &
+  for i in $(seq 1 50); do alive && break; sleep 0.1; done
+  # restore the equaliser
+  if [ "$(pref eq on)" = on ]; then
+    eq_set $(pref gains "0 0 0 0 0 0 0 0 0 0") >/dev/null
+  fi
+}
+
+status() {
+  send '{"command":["get_property","time-pos"],"request_id":1}' \
+       '{"command":["get_property","duration"],"request_id":2}' \
+       '{"command":["get_property","pause"],"request_id":3}' \
+       '{"command":["get_property","media-title"],"request_id":4}' \
+       '{"command":["get_property","metadata"],"request_id":5}' \
+       '{"command":["get_property","path"],"request_id":6}' \
+       '{"command":["get_property","volume"],"request_id":7}' \
+       '{"command":["get_property","audio-bitrate"],"request_id":8}' \
+       '{"command":["get_property","idle-active"],"request_id":9}'
+}
+
+scan() {
+  dir="${1:-$HOME/Music}"
+  [ -d "$dir" ] || return 0
+  index="$CACHE/tags.tsv"; touch "$index"
+  find "$dir" -maxdepth 5 -type f \( -iname '*.mp3' -o -iname '*.ogg' -o -iname '*.oga' -o -iname '*.opus' \
+       -o -iname '*.flac' -o -iname '*.m4a' -o -iname '*.aac' -o -iname '*.wav' \) 2>/dev/null | sort |
+  while IFS= read -r f; do
+    m=$(stat -c %Y "$f" 2>/dev/null || echo 0)
+    hit=$(awk -F '\t' -v p="$f" -v m="$m" '$1 == p && $7 == m { print; exit }' "$index")
+    if [ -n "$hit" ]; then printf '%s\n' "$hit" | cut -f1-6; continue; fi
+    info=$(ffprobe -v error -show_entries format=duration,bit_rate:format_tags=title,artist,album \
+           -of default=nw=1 "$f" 2>/dev/null || true)
+    get() { printf '%s\n' "$info" | grep -i "^$1=" | head -n1 | cut -d= -f2- | tr '\t' ' '; }
+    title=$(get TAG:title); artist=$(get TAG:artist); album=$(get TAG:album)
+    dur=$(get duration | cut -d. -f1); br=$(get bit_rate)
+    base=$(basename "$f"); base="${base%.*}"
+    if [ -z "$title" ]; then
+      case "$base" in *" - "*) [ -n "$artist" ] || artist="${base%% - *}"; title="${base#* - }" ;; *) title="$base" ;; esac
+    fi
+    [ -n "$album" ] || album=$(basename "$(dirname "$f")")
+    kbps=""; [ -n "$br" ] && [ "$br" != "N/A" ] && kbps=$((br / 1000))
+    line=$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$f" "$title" "$artist" "$album" "${dur:-}" "$kbps")
+    printf '%s\t%s\n' "$line" "$m" >> "$index"
+    printf '%s\n' "$line"
+  done
+}
+
+art() {
+  f="$1"; [ -f "$f" ] || return 0
+  d=$(dirname "$f")
+  for c in cover.jpg cover.png folder.jpg folder.png Cover.jpg Folder.jpg front.jpg; do
+    [ -f "$d/$c" ] && { echo "$d/$c"; return 0; }
+  done
+  key=$(printf '%s' "$f" | md5sum | cut -c1-16)
+  out="$CACHE/art-$key.jpg"
+  if [ ! -s "$out" ]; then
+    ffmpeg -v error -y -i "$f" -an -frames:v 1 -q:v 3 "$out" >/dev/null 2>&1 || rm -f "$out"
+  fi
+  [ -s "$out" ] && echo "$out" || true
+}
+
+case "$1" in
+  start) start ;;
+  send) shift; start; send "$@" ;;
+  status) alive && status || echo '{"request_id":9,"data":true,"error":"success"}' ;;
+  play)
+    start
+    send "{\"command\":[\"loadfile\",\"$(json_str "$2")\",\"replace\"]}" '{"command":["set_property","pause",false]}' >/dev/null ;;
+  eq)
+    start
+    if [ "$2" = off ]; then
+      set_pref eq off; send '{"command":["af","clr",""]}' >/dev/null
+    else
+      shift 2; gains="$*"; set_pref eq on; set_pref gains "$gains"
+      eq_set $gains
+    fi ;;
+  eq-filter) shift; eq_chain "$@"; echo ;;
+  eq-test)
+    # Diagnose the equaliser: prints what mpv reports. Paste this when asking for help.
+    start; mpv --version | head -n1
+    echo "chain: $(eq_chain 6 4 2 0 0 0 0 2 4 6)"
+    eq_set 6 4 2 0 0 0 0 2 4 6
+    echo "filters now:"; send '{"command":["get_property","af"],"request_id":44}'
+    echo "live update:"; eq_set 0 0 0 0 0 0 0 0 0 0; cat "$CACHE/eq.log"
+    set -- $(pref gains "0 0 0 0 0 0 0 0 0 0"); [ "$(pref eq on)" = on ] && eq_set "$@" >/dev/null || send '{"command":["af","clr",""]}' >/dev/null ;;
+  scan) scan "$2" ;;
+  art) art "$2" ;;
+  prefs) cat "$PREFS" ;;
+  set-pref) set_pref "$2" "$3" ;;
+  ratings) cat "$RATINGS" ;;
+  rate)
+    grep -v -F "$(printf '%s\t' "$2")" "$RATINGS" > "$RATINGS.tmp" || true
+    printf '%s\t%s\n' "$2" "$3" >> "$RATINGS.tmp"; mv "$RATINGS.tmp" "$RATINGS" ;;
+  radio)
+    # Free, listener-supported internet radio from SomaFM (somafm.com)
+    printf '%s\t%s\t%s\n' \
+      "Groove Salad" "Chilled ambient and downtempo beats" "https://ice1.somafm.com/groovesalad-128-mp3" \
+      "Drone Zone" "Atmospheric textures with minimal beats" "https://ice1.somafm.com/dronezone-128-mp3" \
+      "Vaporwaves" "Vaporwave and future funk" "https://ice1.somafm.com/vaporwaves-128-mp3" \
+      "Space Station Soma" "Spaced-out ambient and mid-tempo electronica" "https://ice1.somafm.com/spacestation-128-mp3" \
+      "Fluid" "Instrumental hiphop, future soul and liquid trap" "https://ice1.somafm.com/fluid-128-mp3" \
+      "Lush" "Sensuous and mellow female vocals" "https://ice1.somafm.com/lush-128-mp3" ;;
+  devices)
+    for base in "/media/$USER" "/run/media/$USER" /media; do
+      [ -d "$base" ] || continue
+      for d in "$base"/*; do [ -d "$d" ] && printf '%s\t%s\n' "$(basename "$d")" "$d"; done
+    done | sort -u ;;
+  quit) alive && send '{"command":["quit"]}' >/dev/null; rm -f "$SOCK" ;;
+  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
+esac
