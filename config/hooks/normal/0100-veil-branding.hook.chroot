@@ -3,10 +3,10 @@
 set -e
 
 cat > /etc/os-release <<'EOF'
-PRETTY_NAME="Undertow 1.0.11 (Graphite)"
+PRETTY_NAME="Undertow 1.0.12 (Graphite)"
 NAME="Undertow"
-VERSION_ID="1.0.11"
-VERSION="1.0.11 (Graphite)"
+VERSION_ID="1.0.12"
+VERSION="1.0.12 (Graphite)"
 VERSION_CODENAME=trixie
 ID=veil
 ID_LIKE=debian
@@ -14,8 +14,8 @@ HOME_URL="https://example.invalid/veil"
 LOGO=veil-orb
 EOF
 
-echo "Undertow 1.0.11 \\n \\l" > /etc/issue
-echo "Undertow 1.0.11" > /etc/issue.net
+echo "Undertow 1.0.12 \\n \\l" > /etc/issue
+echo "Undertow 1.0.12" > /etc/issue.net
 
 # Desktop shortcuts for new users must be executable to launch without a prompt
 if [ -d /etc/skel/Desktop ]; then

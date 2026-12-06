@@ -442,10 +442,10 @@ PlasmoidItem {
                         onClicked: { root.pedal = !root.pedal; win.forceActiveFocus() } }
                     Item { Layout.preferredWidth: 8 }
 
-                    Pill { label: "◀"; onClicked: { root.shift(-1); win.forceActiveFocus() }; Accessible.name: "Octave down" }
+                    Pill { label: "◀"; Accessible.name: "Octave down"; onClicked: { root.shift(-1); win.forceActiveFocus() } }
                     PlasmaComponents.Label { text: root.noteName(root.base) + " – " + root.noteName(root.base + 36); color: root.text1; Layout.preferredWidth: 72
                         horizontalAlignment: Text.AlignHCenter }
-                    Pill { label: "▶"; onClicked: { root.shift(1); win.forceActiveFocus() }; Accessible.name: "Octave up" }
+                    Pill { label: "▶"; Accessible.name: "Octave up"; onClicked: { root.shift(1); win.forceActiveFocus() } }
                     Item { Layout.preferredWidth: 8 }
 
                     Pill { label: "Names"; on: root.labels; onClicked: { root.labels = !root.labels; win.forceActiveFocus() } }
