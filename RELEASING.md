@@ -2,7 +2,7 @@
 
 Undertow updates itself from this GitHub repository. Each release is a signed bundle
 (`undertow-update-X.Y.Z.tar.xz` + `.sig` + `latest.json`) that GitHub Actions makes
-when you push a version tag. Undertow checks once a day and shows it in
+when you run the release workflow (or push a version tag). Undertow checks once a day and shows it in
 **Personalize › More › Updates**; `undertow-update install` does the same from a terminal.
 
 ## One-time setup
@@ -24,11 +24,12 @@ when you push a version tag. Undertow checks once a day and shows it in
 sh tools/set-version.sh 1.0.6          # version everywhere it's shown
 # add a "## Undertow 1.0.6" section at the top of README.md's changelog (it becomes the release notes)
 git commit -am "Undertow 1.0.6"
-git tag v1.0.6
-git push && git push --tags
+git push
 ```
 
-GitHub then packages, signs and publishes it (Actions tab shows progress). Every
+Then on GitHub: **Actions › Release an Undertow update › Run workflow**. It releases the
+version in `VERSION` and creates the `v1.0.6` tag itself. (Pushing a tag, `git tag v1.0.6 &&
+git push --tags`, starts it too.) GitHub packages, signs and publishes it (Actions tab shows progress). Every
 Undertow sees it within a day, or right away with **Check for updates**.
 
 ## The ISO

@@ -1,10 +1,13 @@
-# Undertow releases: push a tag like v1.0.6 and GitHub packages, signs and publishes
-# the update. Every Undertow computer then finds it (Personalize › More › Updates).
+# Undertow releases: GitHub packages, signs and publishes the update, and every Undertow
+# computer then finds it (Personalize › More › Updates). Start it either way:
+#   - Actions › "Release an Undertow update" › Run workflow (releases the version in VERSION)
+#   - or push a tag like v1.0.11
 name: Release an Undertow update
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -14,6 +17,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Which version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then V="${GITHUB_REF_NAME#v}"; else V="$(tr -d ' \n' < VERSION)"; fi
+          echo "V=$V" >> "$GITHUB_ENV"
+          echo "Releasing Undertow $V"
 
       - name: Load Undertow's signing key
         env:
@@ -28,16 +37,18 @@ jobs:
 
       - name: Check the version matches the tag
         run: |
-          V="${GITHUB_REF_NAME#v}"
           grep -q "^VERSION_ID=\"$V\"" config/hooks/normal/0100-veil-branding.hook.chroot || {
             echo "::error::Run 'sh tools/set-version.sh $V' and commit before tagging v$V"; exit 1; }
 
       - name: Package and sign the update
-        run: sh tools/make-update.sh "${GITHUB_REF_NAME#v}" out
+        run: sh tools/make-update.sh "$V" out
 
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          V="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" out/* --title "Undertow $V" --notes-file <(python3 -c 'import json; print(json.load(open("out/latest.json"))["notes"])') --latest
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "::error::Undertow $V is already released. Bump the version (sh tools/set-version.sh) for a new one."; exit 1
+          fi
+          # creates the v$V tag on this commit if it doesn't exist yet
+          gh release create "v$V" out/* --target "$GITHUB_SHA" --title "Undertow $V" --notes-file <(python3 -c 'import json; print(json.load(open("out/latest.json"))["notes"])') --latest
