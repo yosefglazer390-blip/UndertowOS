@@ -1,0 +1,3 @@
+#!/bin/sh
+# Coral Keys: Undertow's piano.
+exec plasmawindowed org.veil.keys "$@"

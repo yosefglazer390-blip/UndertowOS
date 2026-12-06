@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Coral Keys
+GenericName=Piano
+Comment=Play piano with your mouse or keyboard, record and play back
+Exec=veil-keys
+Icon=org.veil.keys
+Terminal=false
+Categories=AudioVideo;Audio;Music;Education;
+Keywords=piano;keyboard;music;instrument;keys;synth;

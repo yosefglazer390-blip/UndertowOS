@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "Multimedia",
+        "Description": "A glassy piano: play with the mouse or your keyboard, record and play back",
+        "Icon": "org.veil.keys",
+        "Id": "org.veil.keys",
+        "License": "GPL-3.0-or-later",
+        "Name": "Coral Keys",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

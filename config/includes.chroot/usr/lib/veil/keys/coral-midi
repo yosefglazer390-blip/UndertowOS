@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""Coral Keys <-> standard MIDI files (.mid).
+
+    coral-midi export OUT.mid BASE64_JSON   song JSON: {"bpm", "voice", "notes": [[step, midi, length], ...]}
+    coral-midi import IN.mid                prints {"ok", "bpm", "steps", "voice", "notes", "dropped", "moved", "cut", "name"}
+
+A step is a 16th note. Coral Keys plays C2..C6 (MIDI 36..84) for up to 16 bars (256 steps),
+so on import notes outside that range move by octaves until they fit, drums (channel 10) are
+skipped, and anything after bar 16 is cut. Everything it changed is reported back.
+"""
+import base64, json, os, struct, sys
+
+LOW, HIGH, MAX_STEPS = 36, 84, 256
+PPQ = 480                      # ticks per quarter note in files we write
+STEP = PPQ // 4                # one 16th note
+PROGRAM = {"piano": 0, "glass": 8}   # General MIDI: Acoustic Grand Piano, Celesta
+
+
+def vlq(n):
+    out = [n & 0x7F]
+    n >>= 7
+    while n:
+        out.append(0x80 | (n & 0x7F))
+        n >>= 7
+    return bytes(reversed(out))
+
+
+def export(path, song):
+    bpm = max(20, min(300, int(song.get("bpm", 110))))
+    voice = song.get("voice", "piano")
+    events = []                                    # (tick, order, bytes): note-offs before note-ons at the same tick
+    for n in song.get("notes", []):
+        st, m, ln = int(n[0]), int(n[1]), int(n[2]) if len(n) > 2 and n[2] else 1
+        if not 0 <= m <= 127 or st < 0:
+            continue
+        events.append((st * STEP, 1, bytes([0x90, m, 96])))
+        events.append(((st + max(1, ln)) * STEP, 0, bytes([0x80, m, 0])))
+    events.sort(key=lambda e: (e[0], e[1]))
+    tempo = 60_000_000 // bpm
+    name = b"Coral Keys song"
+    track = bytearray()
+    track += vlq(0) + b"\xFF\x03" + vlq(len(name)) + name                  # track name
+    track += vlq(0) + b"\xFF\x51\x03" + tempo.to_bytes(3, "big")             # tempo
+    track += vlq(0) + b"\xFF\x58\x04\x04\x02\x18\x08"                       # 4/4
+    track += vlq(0) + bytes([0xC0, PROGRAM.get(voice, 0)])                   # instrument
+    now = 0
+    for tick, _, data in events:
+        track += vlq(tick - now) + data
+        now = tick
+    track += vlq(0) + b"\xFF\x2F\x00"                                       # end of track
+    data = b"MThd" + struct.pack(">IHHH", 6, 0, 1, PPQ) + b"MTrk" + struct.pack(">I", len(track)) + bytes(track)
+    tmp = path + ".part"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+    return {"ok": True, "path": path, "notes": len(song.get("notes", []))}
+
+
+def read_tracks(data):
+    if data[:4] != b"MThd":
+        raise ValueError("This isn't a MIDI file.")
+    hlen, fmt, ntrks, division = struct.unpack(">IHHH", data[4:14])
+    if division & 0x8000:
+        raise ValueError("This MIDI file uses SMPTE timing, which Coral Keys can't read.")
+    pos, tracks = 8 + hlen, []
+    while pos + 8 <= len(data) and len(tracks) < ntrks:
+        kind, ln = data[pos:pos + 4], struct.unpack(">I", data[pos + 4:pos + 8])[0]
+        if kind == b"MTrk":
+            tracks.append(data[pos + 8:pos + 8 + ln])
+        pos += 8 + ln
+    return division, tracks
+
+
+def parse_track(t):
+    """yield (abs_tick, kind, a, b, chan) for notes / tempo / program / name."""
+    pos, tick, status = 0, 0, 0
+
+    def rd_vlq():
+        nonlocal pos
+        v = 0
+        while True:
+            c = t[pos]; pos += 1
+            v = (v << 7) | (c & 0x7F)
+            if not c & 0x80:
+                return v
+
+    while pos < len(t):
+        tick += rd_vlq()
+        c = t[pos]
+        if c == 0xFF:                                  # meta
+            typ = t[pos + 1]; pos += 2
+            ln = rd_vlq(); body = t[pos:pos + ln]; pos += ln
+            if typ == 0x51 and ln == 3:
+                yield tick, "tempo", int.from_bytes(body, "big"), 0, 0
+            elif typ in (0x03, 0x01) and body:
+                yield tick, "name", body.decode("utf-8", "replace"), 0, 0
+            elif typ == 0x2F:
+                return
+            continue
+        if c in (0xF0, 0xF7):                          # sysex
+            pos += 1; ln = rd_vlq(); pos += ln
+            continue
+        if c & 0x80:
+            status = c; pos += 1
+        elif not status:
+            raise ValueError("This MIDI file looks damaged.")
+        hi, ch = status & 0xF0, status & 0x0F
+        if hi in (0xC0, 0xD0):
+            a = t[pos]; pos += 1
+            if hi == 0xC0:
+                yield tick, "program", a, 0, ch
+            continue
+        a, b = t[pos], t[pos + 1]; pos += 2
+        if hi == 0x90 and b > 0:
+            yield tick, "on", a, b, ch
+        elif hi == 0x80 or (hi == 0x90 and b == 0):
+            yield tick, "off", a, 0, ch
+
+
+def import_(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    division, tracks = read_tracks(data)
+    step_ticks = division / 4
+    tempo, programs, name, raw, dropped = None, [], "", [], 0
+    for t in tracks:
+        open_ = {}
+        for tick, kind, a, b, ch in parse_track(t):
+            if kind == "tempo" and tempo is None:
+                tempo = a
+            elif kind == "name" and not name:
+                name = a
+            elif kind == "program" and ch != 9:
+                programs.append(a)
+            elif kind == "on":
+                if ch == 9:
+                    dropped += 1
+                    continue
+                if (ch, a) in open_:                   # re-struck before release: end the old one
+                    raw.append((open_[(ch, a)], a, tick))
+                open_[(ch, a)] = tick
+            elif kind == "off" and (ch, a) in open_:
+                raw.append((open_.pop((ch, a)), a, tick))
+        for (ch, a), start in open_.items():           # never released: give it a quarter note
+            raw.append((start, a, start + division))
+    if not raw:
+        raise ValueError("No notes found in this MIDI file." + (" (It only has drums.)" if dropped else ""))
+    first = min(r[0] for r in raw)
+    first -= first % (division * 4)                    # keep the song's place in its bar
+    notes, seen, moved, cut = [], set(), 0, 0
+    for start, m, end in sorted(raw):
+        st = round((start - first) / step_ticks)
+        ln = max(1, round((end - start) / step_ticks))
+        if st >= MAX_STEPS:
+            cut += 1
+            continue
+        mm = m
+        while mm < LOW: mm += 12
+        while mm > HIGH: mm -= 12
+        if mm != m:
+            moved += 1
+        if (st, mm) in seen:
+            continue
+        seen.add((st, mm))
+        notes.append([st, mm, min(ln, MAX_STEPS - st)])
+    last = max(n[0] + n[2] for n in notes)
+    steps = 16
+    while steps < last and steps < MAX_STEPS:
+        steps *= 2
+    bpm = round(60_000_000 / tempo) if tempo else 120
+    voice = "glass" if programs and 8 <= programs[0] <= 15 else "piano"
+    return {"ok": True, "bpm": max(40, min(220, bpm)), "steps": steps, "voice": voice, "notes": notes,
+            "dropped": dropped, "moved": moved, "cut": cut, "name": name or os.path.splitext(os.path.basename(path))[0]}
+
+
+def main(argv):
+    try:
+        if len(argv) == 4 and argv[1] == "export":
+            song = json.loads(base64.b64decode(argv[3]).decode("utf-8"))
+            res = export(argv[2], song)
+        elif len(argv) == 3 and argv[1] == "import":
+            res = import_(argv[2])
+        else:
+            res = {"ok": False, "error": "usage: coral-midi export OUT.mid BASE64_JSON | coral-midi import IN.mid"}
+    except (OSError, ValueError, IndexError, struct.error, json.JSONDecodeError) as e:
+        msg = str(e) if isinstance(e, ValueError) and not isinstance(e, json.JSONDecodeError) else "Couldn't read or write that file (" + e.__class__.__name__ + ")."
+        if isinstance(e, IndexError) or isinstance(e, struct.error):
+            msg = "This MIDI file looks damaged."
+        res = {"ok": False, "error": msg}
+    print(json.dumps(res))
+
+
+if __name__ == "__main__":
+    main(sys.argv)

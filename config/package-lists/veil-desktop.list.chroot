@@ -72,6 +72,11 @@ python3-cryptography
 python3-qrcode
 libnotify-bin
 pipewire-bin
+# Coral Keys (the piano) plays its notes through QtMultimedia
+qml6-module-qtmultimedia
+# file pickers (Coral Keys MIDI open/save, Shoreline attachments) and their Music/Downloads folders
+qml6-module-qtquick-dialogs
+qml6-module-qtcore
 wireplumber
 udisks2
 upower

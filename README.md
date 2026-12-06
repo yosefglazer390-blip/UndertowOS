@@ -2,8 +2,30 @@
 
 A friendly everyday desktop with privacy underneath. Built on **Debian 13 "trixie"** with **KDE Plasma 6**, themed in **Undertow Graphite**: smoked graphite glass, glossy icon tiles and blue light streaks on slate.
 
-This is **Undertow 1.0.7** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, seven wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
+This is **Undertow 1.0.11** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, seven wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
 
+
+## Undertow 1.0.11
+
+- **Coral Keys sounds smoother.** Chords no longer distort: each note is recorded with headroom and plays a little under the volume slider, so even a six-note held chord stays clean (it used to clip). The piano tone is rounder (fewer buzzy overtones, a softer hammer) and the Glass bells' clashing upper tones are quieter.
+- **No more choppy notes:** notes that end (in the sequencer, on playback, or when you let go of a key) fade out like a piano damper over about a third of a second instead of being cut off.
+- **Steadier rhythm:** the sequencer now plays each step at its exact time on a drift-free clock, instead of a timer that could wobble.
+
+## Undertow 1.0.10
+
+- **Coral Keys: MIDI files.** The sequencer's new **Song ▾** menu can **Open a MIDI file…** (from any music app or website) and **Save as a MIDI file…** (to your Music folder; it opens in LMMS, MuseScore, GarageBand, FL Studio and the like). On opening, notes outside the piano's range move by octaves to fit, drum parts are skipped, and anything past bar 16 is cut; Coral Keys tells you what it changed, and **↶ Undo** brings back the song you had. The converter is `/usr/lib/veil/keys/coral-midi` (Python, no extra packages).
+- Songs can now be up to **16 bars** long (Length: 1, 2, 4, 8 or 16 bars).
+- The file pickers' Qt pieces (`qml6-module-qtquick-dialogs`, `qml6-module-qtcore`) are now installed on purpose, so Shoreline's Attach button and Coral Keys' Open/Save always have them.
+
+## Undertow 1.0.9
+
+- **Coral Keys: held notes.** Sequencer notes now have a length. Click to place a note (as long as the **Note** button says: 1/16, 1/8, 1/4, 1/2 or a whole bar), drag right while placing it to hold it longer, or drag the end of any note to stretch or shorten it; each note rings for its length, then lets go. ✎ Write with keys uses the Note length too, and ⤓ Add my recording keeps how long you held each key.
+- **Playing live:** a key you hold keeps ringing and is damped when you let go, like a real piano. Turn on **Pedal** (the sustain pedal) to let notes ring on after you let go.
+- The piano and glass sounds now ring for up to 6 seconds (they were about 2), so long notes really sustain.
+
+## Undertow 1.0.8
+
+- **Coral Keys, a piano for Undertow.** Three octaves of glossy glass keys that glow in your theme colour. Play with the mouse (slide across the keys for a run), a touchscreen, or the computer keyboard (Z S X D C… for the low keys, Q 2 W 3 E… for the high ones; ← → change octave). Two sounds, **Piano** and a shimmering **Glass** bell; note names and keyboard-letter labels; volume; and **Record / Play** to capture a tune and hear it back. Open **▦ Sequencer** to write songs: a piano-roll grid (1, 2 or 4 bars of 16th-note steps) where you click to place notes, click again to remove them, or drag to paint; **▶ Play song** (or Space) hears it, with Loop and Tempo. **✎ Write with keys** lets you type a melody on the keyboard straight into the grid (chords too; Backspace steps back), and **⤓ Add my recording** drops a Record take onto the grid. Your song saves itself, and a short "Ode to Joy" is there to start from. Find it in the Start menu under Coral Keys. The notes are synthesized by `tools/make-keys-sounds.py`.
 
 ## Undertow 1.0.7
 
