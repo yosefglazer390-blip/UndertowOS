@@ -33,6 +33,8 @@ fi
 
 say "Checking package names"
 sh tools/check-packages.sh
+# catch app (QML) mistakes that would only show up as "error loading" inside Undertow
+if command -v python3 >/dev/null; then python3 tools/check-qml.py || { echo "Fix the app errors above, then build again."; exit 1; }; fi
 
 # Your own music (assets/user-music): into the Music folder, and one as startup music
 SKEL_MUSIC=config/includes.chroot/etc/skel/Music

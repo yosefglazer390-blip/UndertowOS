@@ -356,18 +356,18 @@ PlasmoidItem {
         id: pl
         property string label
         property bool on: false
-        property color onColor: root.glow
+        property color litColor: root.glow
         implicitWidth: pt.implicitWidth + 24; implicitHeight: 30
         hoverEnabled: true; cursorShape: Qt.PointingHandCursor
         Accessible.role: Accessible.Button; Accessible.name: label
         Rectangle {
             anchors.fill: parent; radius: height / 2; scale: pl.pressed ? 0.95 : 1
-            border.width: 1; border.color: pl.on ? Qt.lighter(pl.onColor, 1.3) : "#70c8d2dc"
+            border.width: 1; border.color: pl.on ? Qt.lighter(pl.litColor, 1.3) : "#70c8d2dc"
             gradient: Gradient {
-                GradientStop { position: 0.0; color: pl.on ? Qt.lighter(pl.onColor, 1.35) : (pl.containsMouse ? "#a3adb9" : "#8d98a6") }
-                GradientStop { position: 0.5; color: pl.on ? pl.onColor : root.tone("#566270", "#181a1c") }
-                GradientStop { position: 0.51; color: pl.on ? Qt.darker(pl.onColor, 1.4) : root.tone("#2c343e", "#0c0e0f") }
-                GradientStop { position: 1.0; color: pl.on ? Qt.darker(pl.onColor, 1.1) : root.tone("#3f4955", "#121315") }
+                GradientStop { position: 0.0; color: pl.on ? Qt.lighter(pl.litColor, 1.35) : (pl.containsMouse ? "#a3adb9" : "#8d98a6") }
+                GradientStop { position: 0.5; color: pl.on ? pl.litColor : root.tone("#566270", "#181a1c") }
+                GradientStop { position: 0.51; color: pl.on ? Qt.darker(pl.litColor, 1.4) : root.tone("#2c343e", "#0c0e0f") }
+                GradientStop { position: 1.0; color: pl.on ? Qt.darker(pl.litColor, 1.1) : root.tone("#3f4955", "#121315") }
             }
         }
         PlasmaComponents.Label { id: pt; anchors.centerIn: parent; text: pl.label; color: pl.on ? "#03202c" : "white"; font.weight: Font.DemiBold }
@@ -438,7 +438,7 @@ PlasmoidItem {
 
                     Pill { label: "Piano"; on: root.voice === "piano"; onClicked: { root.voice = "piano"; win.forceActiveFocus() } }
                     Pill { label: "Glass"; on: root.voice === "glass"; onClicked: { root.voice = "glass"; win.forceActiveFocus() } }
-                    Pill { label: "Pedal"; on: root.pedal; onColor: "#ffb84d"; Accessible.name: "Sustain pedal: notes keep ringing after you let go"
+                    Pill { label: "Pedal"; on: root.pedal; litColor: "#ffb84d"; Accessible.name: "Sustain pedal: notes keep ringing after you let go"
                         onClicked: { root.pedal = !root.pedal; win.forceActiveFocus() } }
                     Item { Layout.preferredWidth: 8 }
 
@@ -452,12 +452,12 @@ PlasmoidItem {
                     Pill { label: "Letters"; on: root.hints; onClicked: { root.hints = !root.hints; win.forceActiveFocus() } }
 
                     Item { Layout.preferredWidth: 8 }
-                    Pill { label: "▦ Sequencer"; on: root.seqOpen; onColor: "#ff7a6b"
+                    Pill { label: "▦ Sequencer"; on: root.seqOpen; litColor: "#ff7a6b"
                         onClicked: { root.seqOpen = !root.seqOpen; if (!root.seqOpen) root.seqStop(); win.forceActiveFocus() } }
 
                     Item { Layout.fillWidth: true }
 
-                    Pill { label: root.recording ? "● Recording" : "● Record"; on: root.recording; onColor: "#ff6b5a"
+                    Pill { label: root.recording ? "● Recording" : "● Record"; on: root.recording; litColor: "#ff6b5a"
                         onClicked: { root.toggleRecord(); win.forceActiveFocus() } }
                     Pill { label: root.playing ? "■ Stop" : "▶ Play"; on: root.playing
                         visible: root.take.length > 0 && !root.recording
@@ -481,7 +481,7 @@ PlasmoidItem {
 
                     RowLayout {
                         Layout.fillWidth: true; spacing: 8
-                        Pill { label: root.seqPlaying ? "■ Stop" : "▶ Play song"; on: root.seqPlaying; onColor: "#4fd08a"
+                        Pill { label: root.seqPlaying ? "■ Stop" : "▶ Play song"; on: root.seqPlaying; litColor: "#4fd08a"
                             onClicked: { if (root.seqPlaying) root.seqStop(); else root.seqStart(); win.forceActiveFocus() } }
                         Pill { label: "⏮"; Accessible.name: "Back to the start"
                             onClicked: { root.cursor = 0; if (root.seqPlaying) root.seqPos = 0; win.forceActiveFocus() } }
@@ -495,7 +495,7 @@ PlasmoidItem {
                         Pill { label: "Length: " + (root.steps / 16) + (root.steps === 16 ? " bar" : " bars")
                             onClicked: { root.steps = root.steps >= root.maxSteps ? 16 : root.steps * 2; root.cursor = Math.min(root.cursor, root.steps - 1); win.forceActiveFocus() } }
                         Item { Layout.preferredWidth: 6 }
-                        Pill { label: "✎ Write with keys"; on: root.writeMode; onColor: "#ffb84d"
+                        Pill { label: "✎ Write with keys"; on: root.writeMode; litColor: "#ffb84d"
                             onClicked: { root.writeMode = !root.writeMode; win.forceActiveFocus() } }
                         Pill { label: "Note: " + root.lenName(root.noteLen); Accessible.name: "Length of new notes"
                             onClicked: { root.noteLen = root.noteLen === 16 ? 1 : root.noteLen * 2; win.forceActiveFocus() } }
@@ -528,7 +528,7 @@ PlasmoidItem {
                         readonly property int rulerH: 20
                         readonly property int rowH: 16
                         readonly property int rows: 37                                  // the three octaves on the keyboard
-                        readonly property int top: root.base + 36                       // highest note, first row
+                        readonly property int topNote: root.base + 36                       // highest note, first row
                         readonly property real cellW: Math.max(18, (width - labelW - 12) / root.steps)
                         function isBlack(m) { return [1, 3, 6, 8, 10].indexOf(m % 12) >= 0 }
 
@@ -573,7 +573,7 @@ PlasmoidItem {
                                 acceptedModifiers: Qt.NoModifier
                                 onWheel: (e) => { vflick.contentY = Math.max(0, Math.min(vflick.contentHeight - vflick.height, vflick.contentY - e.angleDelta.y / 2)) }
                             }
-                            Component.onCompleted: contentY = Math.max(0, (roll.top - 76) * roll.rowH)   // show around E5 down to middle C
+                            Component.onCompleted: contentY = Math.max(0, (roll.topNote - 76) * roll.rowH)   // show around E5 down to middle C
 
                             // note names
                             Column {
@@ -582,7 +582,7 @@ PlasmoidItem {
                                     model: roll.rows
                                     delegate: Rectangle {
                                         required property int index
-                                        readonly property int m: roll.top - index
+                                        readonly property int m: roll.topNote - index
                                         width: roll.labelW - 2; height: roll.rowH
                                         color: roll.isBlack(m) ? root.tone("#0b0f14", "#030303") : root.tone("#dfe6ee", "#c9d4e0")
                                         border.width: m % 12 === 0 ? 1 : 0; border.color: root.glow
@@ -608,7 +608,7 @@ PlasmoidItem {
                                         var c = getContext("2d"), cw = roll.cellW, rh = roll.rowH
                                         c.reset()
                                         for (var r = 0; r < roll.rows; r++) {
-                                            var m = roll.top - r
+                                            var m = roll.topNote - r
                                             c.fillStyle = roll.isBlack(m) ? root.tone("#10161d", "#050506") : root.tone("#18202a", "#0a0b0c")
                                             c.fillRect(0, r * rh, width, rh)
                                             if (m % 12 === 0) { c.fillStyle = root.tone("#33404e", "#1a1d20"); c.fillRect(0, r * rh + rh - 1, width, 1) }
@@ -619,7 +619,7 @@ PlasmoidItem {
                                         }
                                         var glow = root.glow.toString()
                                         for (var i = 0; i < root.notes.length; i++) {
-                                            var st = root.notes[i][0], row = roll.top - root.notes[i][1]
+                                            var st = root.notes[i][0], row = roll.topNote - root.notes[i][1]
                                             var len = Math.min(root.notes[i][2] || 1, root.steps - st)
                                             if (st >= root.steps || row < 0 || row >= roll.rows) continue
                                             c.fillStyle = glow; c.strokeStyle = "#ffffff"; c.lineWidth = 1
@@ -655,7 +655,7 @@ PlasmoidItem {
                                         property int idx: -1
                                         property int anchorStep: 0
                                         property bool moved: false
-                                        function at(px, py) { return { st: Math.floor(px / roll.cellW), m: roll.top - Math.floor(py / roll.rowH) } }
+                                        function at(px, py) { return { st: Math.floor(px / roll.cellW), m: roll.topNote - Math.floor(py / roll.rowH) } }
                                         function onEnd(px, py) {
                                             var c = at(px, py), i = root.noteAt(c.st, c.m)
                                             if (i < 0) return -1
@@ -665,7 +665,7 @@ PlasmoidItem {
                                         onPressed: (e) => {
                                             win.forceActiveFocus()
                                             var c = at(e.x, e.y)
-                                            if (c.st < 0 || c.st >= root.steps || c.m < roll.top - roll.rows + 1 || c.m > roll.top) { mode = ""; return }
+                                            if (c.st < 0 || c.st >= root.steps || c.m < roll.topNote - roll.rows + 1 || c.m > roll.topNote) { mode = ""; return }
                                             moved = false
                                             if (e.button === Qt.RightButton) { mode = "erase"; root.removeNote(root.noteAt(c.st, c.m)); return }
                                             var edge = onEnd(e.x, e.y)

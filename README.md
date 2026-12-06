@@ -2,8 +2,13 @@
 
 A friendly everyday desktop with privacy underneath. Built on **Debian 13 "trixie"** with **KDE Plasma 6**, themed in **Undertow Graphite**: smoked graphite glass, glossy icon tiles and blue light streaks on slate.
 
-This is **Undertow 1.0.14** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, seven wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
+This is **Undertow 1.0.15** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, seven wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
 
+
+## Undertow 1.0.15
+
+- **Fix: Coral Keys still wouldn't open** ("Cannot override FINAL property" at main.qml:531). The piano roll had a setting named `top`, which every Qt item already has; renamed. Another name (`onColor`) that Qt would have read as an event handler is renamed too.
+- **New safety check:** `tools/check-qml.py` looks through every Undertow app for these load-time mistakes (a property set twice, names that clash with Qt's own, names that look like event handlers), and `build.sh` now runs it before building, so a broken app stops the build instead of reaching you.
 
 ## Undertow 1.0.14
 
