@@ -62,7 +62,7 @@ fi
 say "Setting things up"
 for h in "$D"/hooks/*.hook.chroot; do
   echo "  $(basename "$h")"
-  sh "$h" >/dev/null 2>&1 || echo "  (note: $(basename "$h") reported a problem; carrying on)"
+  VEIL_UPDATING=1 sh "$h" >/dev/null 2>&1 || echo "  (note: $(basename "$h") reported a problem; carrying on)"
 done
 systemctl daemon-reload 2>/dev/null || true
 rm -rf "$W"
