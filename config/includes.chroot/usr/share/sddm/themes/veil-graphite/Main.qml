@@ -174,7 +174,7 @@ Rectangle {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.margins: 28
-        text: "Undertow 1.0.13"
+        text: "Undertow 1.0.14"
         color: "#a3b1c0"; font.pixelSize: 13
     }
 }

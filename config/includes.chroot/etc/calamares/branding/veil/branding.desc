@@ -12,10 +12,10 @@ navigation: widget
 strings:
     productName:         Undertow
     shortProductName:    Undertow
-    version:             1.0.13
-    shortVersion:        1.0.13
-    versionedName:       Undertow 1.0.13
-    shortVersionedName:  Undertow 1.0.13
+    version:             1.0.14
+    shortVersion:        1.0.14
+    versionedName:       Undertow 1.0.14
+    shortVersionedName:  Undertow 1.0.14
     bootloaderEntryName: Undertow
     productUrl:          https://example.invalid/veil
     supportUrl:          https://example.invalid/veil/help

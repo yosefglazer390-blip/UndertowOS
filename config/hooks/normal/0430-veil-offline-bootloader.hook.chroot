@@ -4,7 +4,8 @@
 #   chroot $CHROOT apt-get -y install grub-pc          (BIOS)
 #   chroot $CHROOT apt-get -y install grub-efi-amd64   (UEFI)
 # which downloads the package, so installing offline failed at the very end
-# ("Temporary failure resolving deb.debian.org"). We ship those packages on the
+# ("Temporary failure resolving deb.debian.org": the new system's resolv.conf points at
+# systemd-resolved's stub, which isn't there during the install). We ship those packages on the
 # disc and drop them into the new system's apt cache first; apt then finds them
 # there ("Need to get 0 B") and never goes online.
 set -e
@@ -35,6 +36,16 @@ if ! grep -q 'veil/bootloader-debs' "$H"; then
 # Undertow: the boot loader packages ship on the disc, so this works with no internet
 mkdir -p "$CHROOT/var/cache/apt/archives"
 cp -n /usr/share/veil/bootloader-debs/*.deb "$CHROOT/var/cache/apt/archives/" 2>/dev/null || true
+# Undertow: the new system's resolv.conf points at systemd-resolved's stub file, which
+# doesn't exist inside the install; give it one (on its temporary /run) so lookups work
+if [ -L "$CHROOT/etc/resolv.conf" ]; then
+  stub=$(readlink "$CHROOT/etc/resolv.conf"); case "$stub" in /run/*) ;; *) stub="";; esac
+  if [ -n "$stub" ] && [ ! -s "$CHROOT$stub" ]; then      # look inside the install, not at the live system
+    mkdir -p "$CHROOT$(dirname "$stub")"
+    if [ -s /run/systemd/resolve/stub-resolv.conf ]; then cp /run/systemd/resolve/stub-resolv.conf "$CHROOT$stub"
+    else echo "nameserver 127.0.0.53" > "$CHROOT$stub"; fi
+  fi
+fi
 EOF
   sed -i '/^CHROOT=/r /tmp/veil-bl-snippet' "$H"
   rm -f /tmp/veil-bl-snippet
