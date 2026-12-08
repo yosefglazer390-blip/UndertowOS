@@ -1,0 +1,38 @@
+/* Undertow's glossy touches for the installer: the Back / Next / Cancel buttons and the progress bar.
+   Kept to these so the pages stay readable in any colour scheme. */
+QPushButton#view-button-back, QPushButton#view-button-next, QPushButton#view-button-cancel {
+    color: #ffffff;
+    min-height: 26px;
+    padding: 4px 18px;
+    border: 1px solid #5aa9cc;
+    border-radius: 14px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #8d98a6, stop:0.5 #566270, stop:0.51 #2c343e, stop:1 #3f4955);
+}
+QPushButton#view-button-back:hover, QPushButton#view-button-cancel:hover {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #a3adb9, stop:0.5 #5f6b79, stop:0.51 #333c47, stop:1 #48525e);
+}
+QPushButton#view-button-next {
+    color: #03202c;
+    border: 1px solid #bff0ff;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #c4f1ff, stop:0.5 #3fc8ff, stop:0.51 #2a90b8, stop:1 #38b0de);
+}
+QPushButton#view-button-next:hover {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #dff8ff, stop:0.5 #5fd3ff, stop:0.51 #34a0c8, stop:1 #46bde8);
+}
+QPushButton#view-button-back:disabled, QPushButton#view-button-next:disabled, QPushButton#view-button-cancel:disabled {
+    color: #9aa6b2;
+    border-color: #4a5560;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5a6470, stop:0.5 #3b4450, stop:0.51 #222a33, stop:1 #2c343e);
+}
+QProgressBar {
+    min-height: 16px;
+    border: 1px solid #2a7ea6;
+    border-radius: 8px;
+    background: #0c1218;
+    color: #e8edf2;
+    text-align: center;
+}
+QProgressBar::chunk {
+    border-radius: 7px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #c4f1ff, stop:0.45 #3fc8ff, stop:1 #1e8fc2);
+}

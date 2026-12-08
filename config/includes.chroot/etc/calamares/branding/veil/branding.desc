@@ -1,10 +1,11 @@
 ---
+# Undertow's look for the installer (Calamares). Artwork: tools/make-installer-art.py
 componentName: veil
 
 welcomeStyleCalamares: true
 welcomeExpandingLogo: true
 windowExpanding: normal
-windowSize: 900px,620px
+windowSize: 960px,660px
 windowPlacement: center
 sidebar: widget
 navigation: widget
@@ -12,26 +13,26 @@ navigation: widget
 strings:
     productName:         Undertow
     shortProductName:    Undertow
-    version:             1.0.23
-    shortVersion:        1.0.23
-    versionedName:       Undertow 1.0.23
-    shortVersionedName:  Undertow 1.0.23
+    version:             1.0.24
+    shortVersion:        1.0.24
+    versionedName:       Undertow 1.0.24
+    shortVersionedName:  Undertow 1.0.24
     bootloaderEntryName: Undertow
-    productUrl:          https://example.invalid/veil
-    supportUrl:          https://example.invalid/veil/help
-    knownIssuesUrl:      https://example.invalid/veil/issues
-    releaseNotesUrl:     https://example.invalid/veil/notes
+    productUrl:          https://github.com/yosefglazer390-blip/UndertowOS
+    supportUrl:          https://github.com/yosefglazer390-blip/UndertowOS/issues
+    knownIssuesUrl:      https://github.com/yosefglazer390-blip/UndertowOS/issues
+    releaseNotesUrl:     https://github.com/yosefglazer390-blip/UndertowOS/releases
 
 images:
-    productLogo:    "veil-orb.png"
-    productIcon:    "veil-orb.png"
+    productLogo:    "undertow-logo.png"
+    productIcon:    "undertow-logo.png"
     productWelcome: "welcome.png"
 
 slideshow:    "show.qml"
 slideshowAPI: 2
 
 style:
-    SidebarBackground:        "#1c242e"
-    SidebarText:              "#e8edf2"
+    SidebarBackground:        "#101820"
+    SidebarText:              "#cfe3ef"
     SidebarTextCurrent:       "#ffffff"
-    SidebarBackgroundCurrent: "#4a90d9"
+    SidebarBackgroundCurrent: "#1e8fc2"

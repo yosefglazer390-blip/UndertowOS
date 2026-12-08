@@ -2,8 +2,15 @@
 
 A friendly everyday desktop with privacy underneath. Built on **Debian 13 "trixie"** with **KDE Plasma 6**, themed in **Undertow Graphite**: smoked graphite glass, glossy icon tiles and blue light streaks on slate.
 
-This is **Undertow 1.0.23** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, seven wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
+This is **Undertow 1.0.24** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, seven wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
 
+
+## Undertow 1.0.24
+
+- **New logo everywhere:** the Ω-and-waves logo from the boot screen now replaces the old orb on the Start button, the Install Undertow icon, the distributor logo and the installer.
+- **Installer makeover:** a new welcome page (Sunlit Deep art, the logo and the Undertow wordmark), glossy Aero Back / Next / Cancel buttons and progress bar, a deeper sidebar with the current step in Undertow blue, and a bigger window. The links on the welcome page now go to the GitHub project, its issues and its releases.
+- **Installer slideshow:** seven slides on Undertow's wallpapers, each with the real app icons: Welcome, Private by default, Shoreline, Lagoon Player and live radio, Reef Chess / Coral Keys / Flash, Make it yours, and Almost there. They fade in, advance every 8 seconds and show progress dots.
+- Artwork is made by `tools/make-installer-art.py` (also run by `tools/make-assets.py`).
 
 ## Undertow 1.0.23
 

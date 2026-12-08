@@ -10,6 +10,7 @@ Needs: Python 3 + Pillow, and rsvg-convert (librsvg2-bin) for the orb PNGs.
 Run from the repo root:  python3 tools/make-assets.py
 """
 import os
+import sys
 import shutil
 import subprocess
 from pathlib import Path
@@ -148,16 +149,8 @@ def assets():
     Image.new("RGBA", (8, 6), (44, 52, 62, 230)).save(ply / "track.png")
     Image.new("RGBA", (8, 6), (127, 233, 255, 255)).save(ply / "fill.png")
 
-    # Calamares installer branding
-    cal = REPO / "config/includes.chroot/etc/calamares/branding/veil"
-    cal.mkdir(parents=True, exist_ok=True)
-    rsvg(ORB_SVG, cal / "veil-orb.png", 256)
-    welcome = hd.resize((800, 450), Image.LANCZOS).convert("RGBA")
-    orb_tmp = REPO / "build-orb.png"
-    rsvg(ORB_SVG, orb_tmp, 180)
-    welcome.alpha_composite(Image.open(orb_tmp).convert("RGBA"), (310, 135))
-    orb_tmp.unlink()
-    welcome.convert("RGB").save(cal / "welcome.png")
+    # Calamares installer branding (logo, welcome page, slideshow art)
+    subprocess.run([sys.executable, str(REPO / "tools/make-installer-art.py")], check=True)
 
     # Global-theme previews: wallpaper + a mock glossy taskbar with the orb
     (lnf / "previews").mkdir(parents=True, exist_ok=True)
