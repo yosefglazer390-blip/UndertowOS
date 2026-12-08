@@ -22,6 +22,20 @@ def strip(src):
         if src.startswith("//", i):
             j = src.find("\n", i); j = len(src) if j < 0 else j; out.append(" " * (j - i)); i = j; continue
         if c in "\"'": q = c; out.append(" "); i += 1; continue
+        if c == "/" and src[i + 1:i + 2] not in ("/", "*"):
+            # a JavaScript regex literal, like .replace(/'/g, …): skip it whole
+            j = i - 1
+            while j >= 0 and src[j] in " \t": j -= 1
+            if j < 0 or src[j] in "(,=:[!&|?{};\n":
+                k, cls = i + 1, False
+                while k < len(src) and src[k] != "\n":
+                    if src[k] == "\\": k += 2; continue
+                    if src[k] == "[": cls = True
+                    elif src[k] == "]": cls = False
+                    elif src[k] == "/" and not cls: break
+                    k += 1
+                if k < len(src) and src[k] == "/":
+                    out.append(" " * (k + 1 - i)); i = k + 1; continue
         out.append(c); i += 1
     return "".join(out)
 def check(path):
@@ -37,7 +51,7 @@ def check(path):
             m = re.search(r"([A-Z][\w.]*)\s*$", before)
             kind = "obj" if (m and not re.search(r"(:|=>|\)|function\s+\w+\([^)]*)\s*$", before)) else "code"
             if kind == "obj" and re.search(r":\s*[A-Z][\w.]*\s*$", before): kind = "obj"
-            stack.append([kind, {}, line, m.group(1) if m else ""])
+            stack.append([kind, {}, line, m.group(1) if m else "", {}])
         elif c == "}":
             if stack: stack.pop()
         elif stack and stack[-1][0] == "obj":
@@ -50,6 +64,10 @@ def check(path):
                 if name in keys and not decl:
                     problems.append(f"{os.path.relpath(path)}:{line}: '{name}' set twice in one {stack[-1][3]} (first at line {keys[name]})")
                 keys.setdefault(name, line)
+                decls = stack[-1][4]
+                if decl and name in decls:
+                    problems.append(f"{os.path.relpath(path)}:{line}: property '{name}' declared twice in one {stack[-1][3]} (first at line {decls[name]})")
+                if decl: decls.setdefault(name, line)
                 if decl and name in BUILTIN_FINAL:
                     problems.append(f"{os.path.relpath(path)}:{line}: declares '{name}', which every Item already has")
                 if decl and re.match(r"on[A-Z]", name):

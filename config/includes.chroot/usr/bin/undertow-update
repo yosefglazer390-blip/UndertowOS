@@ -3,6 +3,7 @@
 #   undertow-update                 same as "check"
 #   undertow-update check           is a newer Undertow out?
 #   undertow-update install         download, verify and install the newest Undertow
+#   undertow-update install-file F  install an update you downloaded yourself (F = …tar.xz, with its .sig beside it)
 #   undertow-update rollback        undo the last update
 #   undertow-update notify          check quietly, pop up a notice if there's an update (runs daily)
 #   undertow-update channel O/R     where updates come from (a GitHub repository)
@@ -44,6 +45,17 @@ case "${1:-check}" in
       || { echo "Download failed. Try again in a little while." >&2; exit 1; }
     [ "$(sha256sum "$CACHE/$f" | cut -d' ' -f1)" = "$sha" ] || { echo "The download is damaged (checksum mismatch). Try again." >&2; exit 1; }
     pkexec /usr/lib/veil/update-apply "$CACHE/$f" "$CACHE/$f.sig"
+    rc=$?; [ $rc -eq 126 ] || [ $rc -eq 127 ] && echo "Cancelled. Nothing was changed."
+    exit $rc ;;
+  install-file)
+    # install an update you downloaded yourself (no GitHub needed): the .tar.xz with its .sig next to it.
+    # It still has to be signed with Undertow's key, so only genuine updates go in.
+    f="${2:-}"; sig="${3:-$f.sig}"
+    case "$f" in *undertow-update-*.tar.xz) ;; *) echo "usage: undertow-update install-file ~/Downloads/undertow-update-X.Y.Z.tar.xz" >&2; exit 2 ;; esac
+    [ -f "$f" ] || { echo "Can't find $f" >&2; exit 1; }
+    [ -f "$sig" ] || { echo "Can't find its signature, $sig (download the .sig file too, into the same folder)" >&2; exit 1; }
+    echo "STEP Installing $(basename "$f")"
+    pkexec /usr/lib/veil/update-apply "$f" "$sig"
     rc=$?; [ $rc -eq 126 ] || [ $rc -eq 127 ] && echo "Cancelled. Nothing was changed."
     exit $rc ;;
   rollback) pkexec /usr/lib/veil/update-apply --rollback ;;

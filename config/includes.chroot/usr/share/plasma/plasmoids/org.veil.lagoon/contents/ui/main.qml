@@ -164,7 +164,7 @@ PlasmoidItem {
             if (["SW", "AM", "FM", "WB", "WEB"].indexOf(p["radio-band"]) >= 0) root.band = p["radio-band"]
             if (p["radio-source"] !== undefined) root.useAntenna = p["radio-source"] !== "internet"
             try { if (p["radio-freqs"]) root.bandFreq = Object.assign({}, root.bandFreq, JSON.parse(p["radio-freqs"])) } catch (e) {}
-            try { if (p["radio-presets"]) root.presets = JSON.parse(p["radio-presets"]) } catch (e) {}
+            try { if (p["radio-presets"]) root.radioPresets = JSON.parse(p["radio-presets"]) } catch (e) {}
             root.loadLibrary()
         })
         run("lagoon-engine radio", function (out) {
@@ -251,7 +251,7 @@ PlasmoidItem {
     property string radioCountry: "US"
     property var netStations: ({})             // band -> [{name, khz, url, desc}]
     property var scanned: ({})                 // band -> [{khz, db}]
-    property var presets: []                   // [{band, khz, name, url}]
+    property var radioPresets: []              // [{band, khz, name, url}]
     property string radioMsg: ""
     property bool radioBusy: false
     property bool liveTuned: false             // the stick's receiver is playing
@@ -382,14 +382,14 @@ PlasmoidItem {
     function savePreset() {
         if (band === "WEB") return
         var khz = bandFreq[band], st = antenna ? null : stationAt(band, khz)
-        var p = presets.filter(function (x) { return !(x.band === band && x.khz === khz) })
+        var p = radioPresets.filter(function (x) { return !(x.band === band && x.khz === khz) })
         p.push({ band: band, khz: khz, name: st ? st.name : "", url: st ? st.url : "" })
         if (p.length > 12) p = p.slice(p.length - 12)
-        presets = p; run("lagoon-engine set-pref radio-presets " + q(JSON.stringify(p)))
-        radioMsg = "Saved " + presetName(p[p.length - 1]) + " to your presets."
+        radioPresets = p; run("lagoon-engine set-pref radio-presets " + q(JSON.stringify(p)))
+        radioMsg = "Saved " + presetName(p[p.length - 1]) + " to your radioPresets."
     }
     function removePreset(i) {
-        var p = presets.slice(); p.splice(i, 1); presets = p
+        var p = radioPresets.slice(); p.splice(i, 1); radioPresets = p
         run("lagoon-engine set-pref radio-presets " + q(JSON.stringify(p)))
     }
     function playPreset(p) {
@@ -1002,11 +1002,11 @@ PlasmoidItem {
 
                         // presets
                         Flow {
-                            visible: root.band !== "WEB" && root.presets.length > 0
+                            visible: root.band !== "WEB" && root.radioPresets.length > 0
                             Layout.fillWidth: true; spacing: 6
                             PlasmaComponents.Label { text: "Presets:"; color: root.text2; height: 28; verticalAlignment: Text.AlignVCenter }
                             Repeater {
-                                model: root.presets
+                                model: root.radioPresets
                                 delegate: MouseArea {
                                     id: presetChip
                                     required property var modelData
