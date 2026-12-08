@@ -1,0 +1,342 @@
+#!/usr/bin/env python3
+"""lagoon-radio: live radio for Lagoon Player.
+
+With a USB radio stick (an RTL-SDR) it is a real receiver: rtl_fm demodulates the signal and Lagoon's
+mpv engine plays it. Without one, each band is filled with stations' internet streams from the free
+Radio Browser directory (radio-browser.info), placed at their real frequency when their name gives it.
+
+    lagoon-radio status                 {"sdr": bool, "model", "hf": "native"|"direct"|"none", "tuned": {band, khz}|null, "country"}
+    lagoon-radio stations BAND [CC]     internet stations for SW|AM|FM|WB: [{name, khz|null, url, desc}] (cached a day)
+    lagoon-radio tune BAND KHZ          tune the radio stick (starts the receiver; Lagoon's mpv plays it)
+    lagoon-radio scan BAND              sweep the band with the radio stick: [{khz, db}]
+    lagoon-radio stop                   switch the receiver off (frees the stick)
+
+Bands: SW 2300-26100 kHz (AM), AM 530-1710 kHz, FM 87500-108000 kHz (wideband FM),
+WB 162400-162550 kHz (the seven NOAA weather channels, narrow FM).
+"""
+import json, os, re, signal, socket, subprocess, sys, time, urllib.parse, urllib.request
+
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+SOCK = os.path.join(RUN, "lagoon-mpv.sock")
+PIDF = os.path.join(RUN, "lagoon-sdr.pid")            # "pgid band khz"
+CFG = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "lagoon")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "lagoon")
+LOG = os.path.join(CACHE, "sdr.log")
+AGENT = "Undertow-LagoonPlayer/1.0"
+BANDS = {"SW": (2300, 26100), "AM": (530, 1710), "FM": (87500, 108000), "WB": (162400, 162550)}
+WB_CHANNELS = [162400, 162425, 162450, 162475, 162500, 162525, 162550]
+# USB ids of RTL2832U radio sticks (vendor, product)
+RTL_IDS = {("0bda", "2838"), ("0bda", "2832"), ("0ccd", "00a9"), ("0ccd", "00b3"), ("0ccd", "00d3"), ("0ccd", "00e0"),
+           ("185b", "0620"), ("185b", "0650"), ("1b80", "d393"), ("1b80", "d394"), ("1d19", "1101"), ("1d19", "1102"),
+           ("1f4d", "b803"), ("1f4d", "c803"), ("1f4d", "d286"), ("1f4d", "d803")}
+
+
+def pref(key, default=""):
+    try:
+        for line in open(os.path.join(CFG, "prefs")):
+            if line.startswith(key + "="): default = line.rstrip("\n").split("=", 1)[1]
+    except OSError:
+        pass
+    return default
+
+
+# ---------- the radio stick ----------
+def find_sdr(root="/sys/bus/usb/devices"):
+    """the first RTL-SDR plugged in: {"model", "hf"} or None"""
+    try: names = sorted(os.listdir(root))
+    except OSError: return None
+    for d in names:
+        p = os.path.join(root, d)
+        def rd(n):
+            try: return open(os.path.join(p, n)).read().strip()
+            except OSError: return ""
+        if (rd("idVendor").lower(), rd("idProduct").lower()) not in RTL_IDS: continue
+        maker, product = rd("manufacturer"), rd("product")
+        model = (maker + " " + product).strip() or "RTL-SDR radio stick"
+        text = model.lower()
+        # the Blog V4 hears 0.5-28.8 MHz natively; a V3 needs direct sampling; others usually can't go below 24 MHz
+        hf = "native" if "v4" in text else "direct" if ("v3" in text or "blog" in text) else "none"
+        return {"model": model, "hf": hf}
+    return None
+
+
+def tuned():
+    try:
+        pgid, band, khz = open(PIDF).read().split()
+        os.killpg(int(pgid), 0)
+        return {"band": band, "khz": int(khz)}
+    except (OSError, ValueError):
+        return None
+
+
+def mpv_cmd(cmd):
+    try:
+        s = socket.socket(socket.AF_UNIX); s.settimeout(0.5); s.connect(SOCK)
+        s.sendall((json.dumps({"command": cmd}) + "\n").encode()); s.close()
+    except OSError:
+        pass
+
+
+def stop():
+    try:
+        pgid = int(open(PIDF).read().split()[0])
+        os.killpg(pgid, signal.SIGTERM)
+        for _ in range(20):
+            time.sleep(0.05)
+            try: os.killpg(pgid, 0)
+            except OSError: break
+        else:
+            os.killpg(pgid, signal.SIGKILL)
+    except (OSError, ValueError, IndexError):
+        pass
+    try: os.remove(PIDF)
+    except OSError: pass
+
+
+def rtl_args(band, khz, hf):
+    """the rtl_fm command line that demodulates this band to 48 kHz mono s16le"""
+    hz = str(int(khz) * 1000)
+    if band == "FM": a = ["rtl_fm", "-M", "wbfm", "-f", hz, "-r", "48000"]
+    elif band == "WB": a = ["rtl_fm", "-M", "fm", "-f", hz, "-s", "24000", "-r", "48000"]
+    else: a = ["rtl_fm", "-M", "am", "-f", hz, "-s", "12000", "-r", "48000"]
+    if band in ("AM", "SW") and hf == "direct": a += ["-E", "direct2"]      # a V3 hears HF on its Q branch
+    ppm = pref("sdr-ppm", "0")
+    if re.fullmatch(r"-?\d{1,3}", ppm) and ppm != "0": a += ["-p", ppm]
+    return a + ["-"]
+
+
+def mpv_args():
+    vol = pref("volume", "70")
+    if not re.fullmatch(r"\d{1,3}", vol): vol = "70"
+    return ["veil-sandbox", "mpv", "mpv", "--idle=yes", "--no-video", "--force-window=no", "--audio-display=no", "--really-quiet",
+            "--input-ipc-server=" + SOCK, "--volume=" + vol, "--cache=no", "--audio-buffer=0.25",
+            "--demuxer=rawaudio", "--demuxer-rawaudio-format=s16le", "--demuxer-rawaudio-rate=48000",
+            "--demuxer-rawaudio-channels=1", "--force-media-title=Live radio", "-"]
+
+
+def tune(band, khz):
+    sdr = find_sdr()
+    if not sdr: return {"ok": False, "error": "No radio stick found. Plug in an RTL-SDR, or use the internet stations."}
+    lo, hi = BANDS[band]
+    khz = max(lo, min(hi, int(khz)))
+    if band in ("AM", "SW") and sdr["hf"] == "none":
+        return {"ok": False, "error": "This radio stick can't receive " + band + ". AM and shortwave need an RTL-SDR Blog V4 (or a V3)."}
+    stop()
+    mpv_cmd(["quit"])                                   # Lagoon's player hands the sound over to the receiver
+    for _ in range(20):
+        if not os.path.exists(SOCK): break
+        try: socket.socket(socket.AF_UNIX).connect(SOCK)
+        except OSError: break
+        time.sleep(0.05)
+    try: os.remove(SOCK)
+    except OSError: pass
+    os.makedirs(CACHE, exist_ok=True)
+    q = lambda a: " ".join("'" + x.replace("'", "'\\''") + "'" for x in a)
+    line = f"{q(rtl_args(band, khz, sdr['hf']))} 2>>{q([LOG])} | exec {q(mpv_args())} >/dev/null 2>&1"
+    p = subprocess.Popen(["sh", "-c", line], stdin=subprocess.DEVNULL, start_new_session=True)
+    open(PIDF, "w").write(f"{p.pid} {band} {khz}")
+    for _ in range(60):                                 # wait for the player to come up, then restore the equaliser
+        if os.path.exists(SOCK): break
+        if p.poll() is not None: break
+        time.sleep(0.05)
+    if p.poll() is not None:
+        tail = open(LOG).read()[-300:] if os.path.exists(LOG) else ""
+        return {"ok": False, "error": "The receiver stopped straight away." + (" " + tail.strip().splitlines()[-1] if tail.strip() else "")}
+    if pref("eq", "on") == "on":
+        gains = pref("gains", "0 0 0 0 0 0 0 0 0 0").split()
+        if len(gains) == 10: subprocess.run(["lagoon-engine", "eq", "on"] + gains, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return {"ok": True, "band": band, "khz": khz, "model": sdr["model"]}
+
+
+def scan(band):
+    """sweep the band with rtl_power; return the strongest channels"""
+    sdr = find_sdr()
+    if not sdr: return {"ok": False, "error": "No radio stick found."}
+    if band in ("AM", "SW") and sdr["hf"] == "none": return {"ok": False, "error": "This radio stick can't receive " + band + "."}
+    stop(); mpv_cmd(["stop"])
+    lo, hi = BANDS[band]
+    step = {"FM": 25, "WB": 5, "AM": 1, "SW": 5}[band]
+    args = ["rtl_power", "-f", f"{lo - 50}k:{hi + 50}k:{step}k", "-i", "2", "-1"]
+    if band in ("AM", "SW") and sdr["hf"] == "direct": args += ["-D"]
+    try: out = subprocess.run(args + ["-"], capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.TimeoutExpired) as e: return {"ok": False, "error": "Scanning failed: " + str(e)}
+    return {"ok": True, "stations": peaks(parse_power(out), band)}
+
+
+def parse_power(text):
+    """rtl_power CSV -> [(khz, db)]"""
+    bins = []
+    for line in text.splitlines():
+        f = [x.strip() for x in line.split(",")]
+        if len(f) < 7: continue
+        try:
+            low, step = float(f[2]), float(f[4]); vals = [float(x) for x in f[6:] if x not in ("", "nan", "-nan")]
+        except ValueError:
+            continue
+        for i, v in enumerate(vals): bins.append(((low + step * (i + 0.5)) / 1000.0, v))
+    return sorted(bins)
+
+
+def grid(band):
+    if band == "WB": return WB_CHANNELS
+    lo, hi = BANDS[band]
+    if band == "FM":
+        s = 200 if americas() else 100
+        start = 87900 if americas() else 87500
+        return list(range(start, hi + 1, s))
+    if band == "AM":
+        return list(range(530, 1710 + 1, 10)) if americas() else list(range(531, 1602 + 1, 9))
+    return list(range(lo, hi + 1, 5))
+
+
+def peaks(bins, band, margin=8.0):
+    """channels that stand clearly above the noise floor"""
+    if not bins: return []
+    chans = grid(band)
+    width = {"FM": 80, "WB": 6, "AM": 4, "SW": 4}[band]
+    power = {}
+    for c in chans:
+        vals = [v for k, v in bins if abs(k - c) <= width]
+        if vals: power[c] = max(vals)
+    if not power: return []
+    floor = sorted(power.values())[len(power) // 2]          # the median channel is (mostly) noise
+    found = [(c, v) for c, v in power.items() if v >= floor + margin]
+    # keep only local maxima (a strong station spills into its neighbours)
+    keep = []
+    for c, v in sorted(found):
+        near = [w for d, w in found if abs(d - c) <= (150 if band == "FM" else 10) and d != c]
+        if all(v >= w for w in near): keep.append({"khz": c, "db": round(v - floor, 1)})
+    return keep
+
+
+# ---------- internet stations (radio-browser.info) ----------
+def country():
+    cc = pref("radio-country", "")
+    if re.fullmatch(r"[A-Z]{2}|ALL", cc): return cc
+    m = re.match(r"[a-z]{2,3}_([A-Z]{2})", os.environ.get("LC_ALL") or os.environ.get("LANG") or "")
+    return m.group(1) if m else "US"
+
+
+def americas(cc=None):
+    return (cc or country()) in {"US", "CA", "MX", "BR", "AR", "CL", "CO", "PE", "VE", "EC", "BO", "PY", "UY", "GT", "CR",
+                                 "PA", "HN", "SV", "NI", "DO", "CU", "PR", "JM", "TT", "BS"}
+
+
+def fetch(path, params):
+    url = "https://all.api.radio-browser.info/json/" + path + "?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"User-Agent": AGENT})
+    with urllib.request.urlopen(req, timeout=12) as r:
+        return json.load(r)
+
+
+FM_RE = [re.compile(r"(?<![\d.,])((?:8[7-9]|9\d|10[0-7])[.,]\d{1,2})\s*(?:fm|mhz)\b", re.I),
+         re.compile(r"\bfm\s*((?:8[7-9]|9\d|10[0-7])[.,]\d{1,2})(?![\d])", re.I),
+         re.compile(r"(?<![\d.,])((?:8[7-9]|9\d|10[0-7])[.,]\d)(?![\d.,%])")]                # "Hot 97.1"
+AM_RE = [re.compile(r"(?<![\d.,])(5[3-9]\d|[6-9]\d\d|1[0-6]\d\d|1700)\s*(?:am|khz)\b", re.I),
+         re.compile(r"\bam\s*(5[3-9]\d|[6-9]\d\d|1[0-6]\d\d|1700)(?![\d.])", re.I)]
+AM_BARE = re.compile(r"(?<![\d.,])(5[3-9]0|[6-9]\d0|1[0-6]\d0|1700)(?![\d.,])")             # "KFI 640", for stations tagged AM
+WB_RE = re.compile(r"\b(162[.,](?:400|425|450|475|500|525|550|4|45|5|55|40|50))\b")
+SW_RE = [re.compile(r"(?<![\d.,])(\d{4,5})\s*khz\b", re.I), re.compile(r"(?<![\d.,])(\d{1,2}(?:[.,]\d{1,3})?)\s*mhz\b", re.I)]
+
+
+def freq_of(band, text, tagged=False):
+    """the dial frequency named in a station's name or tags (kHz), or None.
+    tagged: the directory lists the station as AM, so a bare "640" counts"""
+    if band == "FM":
+        for r in FM_RE:
+            m = r.search(text)
+            if m: return int(round(float(m.group(1).replace(",", ".")) * 1000))
+    elif band == "AM":
+        for r in AM_RE:
+            m = r.search(text)
+            if m: return int(m.group(1))
+        if tagged:
+            m = AM_BARE.search(text)
+            if m: return int(m.group(1))
+    elif band == "WB":
+        m = WB_RE.search(text)
+        if m:
+            v = int(round(float(m.group(1).replace(",", ".")) * 1000))
+            return min(WB_CHANNELS, key=lambda c: abs(c - v))
+    elif band == "SW":
+        m = SW_RE[0].search(text)
+        if m and 2300 <= int(m.group(1)) <= 26100: return int(m.group(1))
+        m = SW_RE[1].search(text)
+        if m:
+            v = int(round(float(m.group(1).replace(",", ".")) * 1000))
+            if 2300 <= v <= 26100: return v
+    return None
+
+
+def clean(st):
+    return {"name": (st.get("name") or "").strip()[:80], "url": st.get("url_resolved") or st.get("url") or "",
+            "desc": ", ".join(x for x in [st.get("state") or "", st.get("country") or "", (st.get("tags") or "").split(",")[0]] if x)[:80]}
+
+
+def classify(band, raw):
+    out, seen = [], set()
+    for st in raw:
+        c = clean(st)
+        if not c["url"].startswith(("http://", "https://")) or c["name"].lower() in seen: continue
+        text = c["name"] + " " + (st.get("tags") or "")
+        tags = {t.strip().lower() for t in (st.get("tags") or "").split(",")}
+        khz = freq_of(band, c["name"], tagged="am" in tags) or freq_of(band, text)
+        named = khz is not None
+        if band == "FM" and not (named or "fm" in tags): continue
+        if band == "AM" and not (named or "am" in tags): continue
+        if band == "WB" and not (named or "noaa" in text.lower() or "weather radio" in text.lower()): continue
+        if band == "SW" and not (named or "shortwave" in tags or "short wave" in tags or "kurzwelle" in tags): continue
+        seen.add(c["name"].lower())
+        c["khz"] = khz
+        out.append(c)
+    return sorted(out, key=lambda s: (s["khz"] is None, s["khz"] or 0, s["name"].lower()))
+
+
+def stations(band, cc=None):
+    cc = cc or country()
+    os.makedirs(CACHE, exist_ok=True)
+    cf = os.path.join(CACHE, f"radio-{band}-{cc}.json")
+    try:
+        if time.time() - os.path.getmtime(cf) < 86400: return json.load(open(cf))
+    except (OSError, ValueError):
+        pass
+    base = {"hidebroken": "true", "order": "clickcount", "reverse": "true"}
+    if band in ("FM", "AM"):
+        params = dict(base, limit="1500")
+        if cc != "ALL": params["countrycode"] = cc
+        else: params["tagList"] = band.lower()
+        raw = fetch("stations/search", params)
+    elif band == "WB":
+        raw = fetch("stations/search", dict(base, name="NOAA", limit="200")) + fetch("stations/search", dict(base, tag="weather radio", limit="100"))
+    else:
+        raw = fetch("stations/search", dict(base, tag="shortwave", limit="200"))
+    out = classify(band, raw)
+    try: json.dump(out, open(cf, "w"))
+    except OSError: pass
+    return out
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else ""
+    try:
+        if cmd == "status":
+            s = find_sdr()
+            res = {"sdr": bool(s), "model": s["model"] if s else "", "hf": s["hf"] if s else "none", "tuned": tuned(),
+                   "country": country(), "americas": americas()}
+        elif cmd == "stations" and len(argv) >= 3 and argv[2] in BANDS:
+            res = {"ok": True, "band": argv[2], "stations": stations(argv[2], argv[3] if len(argv) > 3 else None)}
+        elif cmd == "tune" and len(argv) == 4 and argv[2] in BANDS and argv[3].isdigit():
+            res = tune(argv[2], int(argv[3]))
+        elif cmd == "scan" and len(argv) == 3 and argv[2] in BANDS:
+            res = scan(argv[2])
+        elif cmd == "stop":
+            stop(); res = {"ok": True}
+        else:
+            print(__doc__.strip()); return
+    except (OSError, ValueError) as e:
+        res = {"ok": False, "error": "Couldn't reach the station directory (" + e.__class__.__name__ + "). Check your connection." if cmd == "stations" else str(e)}
+    print(json.dumps(res))
+
+
+if __name__ == "__main__":
+    main(sys.argv)

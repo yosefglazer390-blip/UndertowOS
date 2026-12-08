@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Reef Chess
+GenericName=Chess
+Comment=Play chess against the computer or a friend
+Exec=veil-chess
+Icon=org.veil.chess
+Terminal=false
+Categories=Game;BoardGame;
+Keywords=chess;board;game;strategy;

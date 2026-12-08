@@ -2,8 +2,46 @@
 
 A friendly everyday desktop with privacy underneath. Built on **Debian 13 "trixie"** with **KDE Plasma 6**, themed in **Undertow Graphite**: smoked graphite glass, glossy icon tiles and blue light streaks on slate.
 
-This is **Undertow 1.0.15** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, seven wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
+This is **Undertow 1.0.22** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, seven wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
 
+
+## Undertow 1.0.22
+
+- **Lagoon Player: live radio on SW, AM, FM and WB.** The Radio tab is now a tuner with an LCD frequency display, a dial you can drag (or scroll), ◀ ▶ to step, ◀◀ ▶▶ to jump between stations, and ★ presets (right-click to remove). Bands: **SW** (shortwave, with the broadcast bands marked in metres), **AM**, **FM**, **WB** (the seven NOAA weather channels) and **Online** (SomaFM, as before).
+  - **With a USB radio stick (RTL-SDR)** it's real over-the-air radio, private and offline: FM and weather band work with any stick; AM and shortwave need an RTL-SDR Blog V4 (or a V3). **Scan** sweeps the band and puts the stations you can receive on the dial. While it's live, the play button mutes (live radio can't pause).
+  - **Without one**, each band is filled with real stations' internet streams from the free Radio Browser directory (radio-browser.info), placed at their dial frequency when their name gives it; switch between Antenna and Internet any time.
+  - Under the hood: `lagoon-radio` (status, stations, tune, scan, stop) drives `rtl_fm`/`rtl_power` into Lagoon's mpv engine; the `rtl-sdr` package is now installed.
+
+## Undertow 1.0.21
+
+- **Reef Chess: a nobler knight.** Redrawn in the classic style: the head tilts down to a low, rounded muzzle, with a deep notch under the jaw, a long nose and high forehead, the ear up and forward, a slimmer arched neck with its mane, and a clear eye. The app icon's knight matches.
+
+## Undertow 1.0.20
+
+- **Reef Chess coach (on Easy).** Playing the computer on Easy, each of your moves is checked: small tags mark a **?? Blunder** (you threw away a lot), **? Mistake** (you gave away some) and **✕ Miss** (your opponent handed you a chance, or a forced mate, and you let it go). The tag pops onto the square your piece landed on and sits beside the move in the list; hover it to see the move that was better. A line under the status counts them. It judges the change in your chances of winning (so dropping a pawn when far ahead isn't a "blunder"), and works on the advantage bar's background thread, even with the bar turned off.
+- The queen and the rook are easier to tell apart at small sizes: the queen's crown flares out with bigger pearls; the rook is a stockier tower.
+
+## Undertow 1.0.19
+
+- **Reef Chess: redesigned pieces.** New smooth, symmetric shapes with classic proportions: every piece stands on the same two-step base, the height order runs clearly from pawn to king, the queen wears a five-pearl crown, the king a cross over a flared crown, and the knight is a proper horse's head with ear, eye and flowing mane. Same Frutiger Aero glass finish; the app icon's knight matches.
+
+## Undertow 1.0.18
+
+- **Reef Chess goes Frutiger Aero.** New gel-glass pieces (white in clear sky glass, black in deep ocean glass that glows cyan inside), a glossy aqua bezel, glass squares that shine, a gleam across the board, lime highlights for the last move and selection, and bubble-shaped move dots. The board themes are now **Aero** (aqua, the default), **Grass**, **Midnight** and **Coral**; the app icon matches.
+
+## Undertow 1.0.17
+
+- **Reef Chess, polished.**
+  - **Sounds:** soft glassy clicks for moves and captures, a chime for check, and little tunes when you win, lose or draw (🔊 Sound turns them off). Made by `tools/make-chess-sounds.py`.
+  - **Look back through the game:** click any move in the list, use the ⏮ ◀ ▶ ⏭ buttons, or press ← → Home End. An orange banner shows where you are; click it (or the board) to return to the game.
+  - **Advantage bar** beside the board shows who's ahead (and "M3" for a forced mate), worked out on its own background thread so the computer never slows down. Turn it off with "Advantage bar".
+  - **Hint** now draws an orange arrow from the piece to its square.
+  - **Look and feel:** captured pieces shrink and fade, a king in check shakes, your pieces lift when you hover over them, four board themes (Ice, Lagoon, Midnight, Coral), and a new end-of-game card with the winner's king, the game's stats and "Replay the game".
+
+## Undertow 1.0.16
+
+- **Reef Chess, a chess game for Undertow.** Play the computer (Easy, Medium or Hard) or a friend on the same screen. Click a piece then a square, or drag it; legal moves show as dots, the last move and checks light up, and pawns that reach the end ask what to become. **Undo**, **Hint** (the computer suggests a move), **Flip**, captured pieces with the material score, and the full move list. Your game is saved and comes back next time. Find it in the Start menu under Games.
+- All the rules are there (castling, en passant, promotion, checkmate, stalemate, and draws by repetition, the fifty-move rule or too little material), checked against the standard perft test positions. The computer thinks on a background thread so the board never freezes. The rules and computer player (`org.veil.chess/contents/code/chess.mjs`) are shared with the browser version, and the piece set is original artwork (`tools/make-chess-pieces.py`).
 
 ## Undertow 1.0.15
 

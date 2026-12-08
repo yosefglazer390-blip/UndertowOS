@@ -1,0 +1,3 @@
+#!/bin/sh
+# Reef Chess: Undertow's chess game.
+exec plasmawindowed org.veil.chess "$@"

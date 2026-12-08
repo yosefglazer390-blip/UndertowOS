@@ -1,5 +1,6 @@
 // Lagoon Player: Undertow music player.
-// Library window + the graphite capsule player (from the mockup) + working 10-band equaliser.
+// Library window + the graphite capsule player (from the mockup) + working 10-band equaliser
+// + a live radio tuner (SW, AM, FM, WB) that uses a USB radio stick when one is plugged in, or internet streams.
 // Sound comes from mpv, driven by the lagoon-engine helper.
 // Opened in its own window by `lagoon-player` (plasmawindowed org.veil.lagoon).
 import QtQuick
@@ -84,6 +85,7 @@ PlasmoidItem {
             root.bars = b } }
     readonly property string formatLine: {
         if (idle) return "READY"
+        if (radioMode && liveTuned && tunedStation) return tunedStation.band + " " + freqText(tunedStation.band, tunedStation.khz) + " " + freqUnit(tunedStation.band).toUpperCase() + " LIVE ANT" + (muted ? " MUTE" : "")
         if (radioMode) return "RADIO" + (kbps ? " " + kbps + "KBPS" : "") + " LIVE"
         var ext = (nowPath.split(".").pop() || "").toUpperCase()
         if (ext.length > 4) ext = ""
@@ -159,6 +161,10 @@ PlasmoidItem {
                 if (g.length === 10) root.gains = g
             }
             if (p.folder !== undefined) root.folder = p.folder
+            if (["SW", "AM", "FM", "WB", "WEB"].indexOf(p["radio-band"]) >= 0) root.band = p["radio-band"]
+            if (p["radio-source"] !== undefined) root.useAntenna = p["radio-source"] !== "internet"
+            try { if (p["radio-freqs"]) root.bandFreq = Object.assign({}, root.bandFreq, JSON.parse(p["radio-freqs"])) } catch (e) {}
+            try { if (p["radio-presets"]) root.presets = JSON.parse(p["radio-presets"]) } catch (e) {}
             root.loadLibrary()
         })
         run("lagoon-engine radio", function (out) {
@@ -216,7 +222,7 @@ PlasmoidItem {
         if (!list.length) return
         root.queue = list
         root.qIndex = (i + list.length) % list.length
-        root.radioMode = false
+        root.radioMode = false; root.liveTuned = false; root.tunedStation = null
         root.userStopped = false
         root.wasPlaying = false
         var t = list[root.qIndex]
@@ -224,18 +230,182 @@ PlasmoidItem {
         run("lagoon-engine play " + q(t.path))
     }
     function playRadio(st) {
-        root.radioMode = true; root.userStopped = false
+        root.radioMode = true; root.userStopped = false; root.liveTuned = false; root.tunedStation = { band: "WEB", khz: 0, name: st.name, url: st.url }
         root.mTitle = st.name; root.mArtist = "Internet radio · SomaFM"; root.mAlbum = ""
         root.art = ""
         run("lagoon-engine play " + q(st.url))
     }
+
+    // ---------------- live radio: SW · AM · FM · WB (and Online) ----------------
+    // With a USB radio stick (RTL-SDR) the bands are real over-the-air radio, via lagoon-radio.
+    // Without one, each band is filled with stations' internet streams (radio-browser.info),
+    // placed on the dial at their real frequency when their name gives it.
+    property string band: "FM"                 // SW | AM | FM | WB | WEB (SomaFM)
+    property var bandFreq: ({ SW: 9580, AM: 1010, FM: 98500, WB: 162550 })    // kHz, per band
+    property bool sdr: false
+    property string sdrModel: ""
+    property string sdrHf: "none"              // native (V4) | direct (V3) | none
+    property bool useAntenna: true             // with a stick plugged in: antenna, or internet streams
+    readonly property bool antenna: sdr && useAntenna
+    property bool americas: true               // 10 kHz AM and 200 kHz FM steps (the Americas) or 9 kHz / 100 kHz
+    property string radioCountry: "US"
+    property var netStations: ({})             // band -> [{name, khz, url, desc}]
+    property var scanned: ({})                 // band -> [{khz, db}]
+    property var presets: []                   // [{band, khz, name, url}]
+    property string radioMsg: ""
+    property bool radioBusy: false
+    property bool liveTuned: false             // the stick's receiver is playing
+    property var tunedStation: null            // what the radio is on: {band, khz, name, url}
+    property bool muted: false
+    readonly property var bandNames: ({ SW: "Shortwave", AM: "AM", FM: "FM", WB: "Weather band", WEB: "Online" })
+
+    function bandInfo(b) {
+        if (b === "FM") return { lo: americas ? 87900 : 87500, hi: americas ? 107900 : 108000, step: americas ? 200 : 100 }
+        if (b === "AM") return { lo: americas ? 530 : 531, hi: americas ? 1700 : 1602, step: americas ? 10 : 9 }
+        if (b === "SW") return { lo: 2300, hi: 26100, step: 5 }
+        return { lo: 162400, hi: 162550, step: 25 }
+    }
+    function snap(b, khz) {
+        var i = bandInfo(b)
+        return Math.max(i.lo, Math.min(i.hi, i.lo + Math.round((khz - i.lo) / i.step) * i.step))
+    }
+    function freqText(b, khz) {
+        if (b === "FM") return (khz / 1000).toFixed(1)
+        if (b === "AM") return String(khz)
+        if (b === "SW") return (khz / 1000).toFixed(3)
+        return (khz / 1000).toFixed(3)
+    }
+    function freqUnit(b) { return b === "AM" ? "kHz" : "MHz" }
+    function wxChannel(khz) { return Math.round((khz - 162400) / 25) + 1 }
+    // the stations shown on the dial for a band (scan results with the stick, else internet stations with a frequency)
+    function markers(b) {
+        if (antenna) return (scanned[b] || []).map(function (s) { return { khz: s.khz, name: "", url: "", db: s.db } })
+        return (netStations[b] || []).filter(function (s) { return s.khz !== null && s.khz !== undefined })
+    }
+    function stationAt(b, khz) {
+        var list = netStations[b] || [], tol = b === "FM" ? 60 : b === "AM" ? 4 : b === "WB" ? 10 : 3
+        for (var i = 0; i < list.length; i++) if (list[i].khz !== null && Math.abs(list[i].khz - khz) <= tol) return list[i]
+        return null
+    }
+    function presetName(p) { return p.name || (p.band + " " + freqText(p.band, p.khz)) }
+
+    function radioStatus() {
+        run("lagoon-radio status", function (out) {
+            var j; try { j = JSON.parse(out) } catch (e) { return }
+            root.sdr = j.sdr; root.sdrModel = j.model || ""; root.sdrHf = j.hf || "none"
+            root.americas = j.americas !== false; root.radioCountry = j.country || "US"
+            root.liveTuned = !!j.tuned
+            if (root.band !== "WEB" && !root.antenna) root.loadStations(root.band)
+        })
+    }
+    function loadStations(b) {
+        if (b === "WEB" || netStations[b] !== undefined) return
+        radioBusy = true; radioMsg = "Finding " + bandNames[b] + " stations online…"
+        run("lagoon-radio stations " + b, function (out) {
+            root.radioBusy = false
+            var j; try { j = JSON.parse(out) } catch (e) { root.radioMsg = "Couldn't load stations."; return }
+            if (!j.ok) { root.radioMsg = j.error || "Couldn't load stations."; return }
+            var n = Object.assign({}, root.netStations); n[b] = j.stations; root.netStations = n
+            var onDial = j.stations.filter(function (s) { return s.khz !== null }).length
+            root.radioMsg = j.stations.length ? j.stations.length + " " + root.bandNames[b] + " stations online, " + onDial + " on the dial." : "No " + root.bandNames[b] + " stations found online for your region."
+        })
+    }
+    function setBand(b) {
+        band = b; run("lagoon-engine set-pref radio-band " + b); radioMsg = ""
+        if (b !== "WEB" && !antenna) loadStations(b)
+    }
+    function setSource(useAnt) {
+        useAntenna = useAnt; run("lagoon-engine set-pref radio-source " + (useAnt ? "antenna" : "internet"))
+        if (!useAnt) { if (liveTuned) { run("lagoon-radio stop"); liveTuned = false } loadStations(band) }
+    }
+    // move the needle; the radio follows a moment later (so dragging doesn't retune on every step)
+    function setFreq(khz, now) {
+        var f = Object.assign({}, bandFreq); f[band] = snap(band, khz); bandFreq = f
+        radioTune.interval = now ? 10 : 450; radioTune.restart()
+    }
+    Timer { id: radioTune; interval: 450; onTriggered: root.tuneNow() }
+    function tuneNow() {
+        var b = band, khz = bandFreq[b]
+        run("lagoon-engine set-pref radio-freqs " + q(JSON.stringify(bandFreq)))
+        if (antenna) {
+            radioBusy = true; radioMsg = "Tuning…"
+            run("lagoon-radio tune " + b + " " + khz, function (out) {
+                root.radioBusy = false
+                var j; try { j = JSON.parse(out) } catch (e) { root.radioMsg = "The receiver didn't answer."; return }
+                if (!j.ok) { root.radioMsg = j.error; root.liveTuned = false; return }
+                root.liveTuned = true; root.radioMsg = "Live from your antenna: " + j.model
+                root.onAir({ band: b, khz: khz, name: "", url: "" }, "Live radio · antenna")
+            })
+            return
+        }
+        var st = stationAt(b, khz)
+        if (st) playStation(st, b)
+        else radioMsg = "No internet station on " + freqText(b, khz) + " " + freqUnit(b) + ". The dots on the dial are stations; ▶▶ jumps to the next one."
+    }
+    function playStation(st, b) {
+        if (st.khz !== null && st.khz !== undefined) { var f = Object.assign({}, bandFreq); f[b] = st.khz; bandFreq = f }
+        run("lagoon-engine play " + q(st.url))
+        liveTuned = false
+        onAir({ band: b, khz: st.khz, name: st.name, url: st.url }, "Internet radio · " + bandNames[b] + (st.desc ? " · " + st.desc : ""))
+    }
+    function onAir(st, line) {
+        tunedStation = st; radioMode = true; userStopped = false; muted = false
+        mTitle = st.name ? st.name : (st.band === "WB" ? "Weather WX" + wxChannel(st.khz) : st.band + " " + freqText(st.band, st.khz) + " " + freqUnit(st.band))
+        mArtist = line; mAlbum = st.khz ? freqText(st.band, st.khz) + " " + freqUnit(st.band) : ""; art = ""
+    }
+    // ◀◀ ▶▶ jump to the previous/next station on the dial; ◀ ▶ nudge one step
+    function seek(dir) {
+        var m = markers(band).map(function (s) { return s.khz }).sort(function (a, b) { return a - b })
+        var cur = bandFreq[band], pick = null
+        for (var i = 0; i < m.length; i++) {
+            if (dir > 0 && m[i] > cur) { pick = m[i]; break }
+            if (dir < 0 && m[i] < cur) pick = m[i]
+        }
+        if (pick === null && m.length) pick = dir > 0 ? m[0] : m[m.length - 1]      // wrap round
+        if (pick !== null) setFreq(pick, true)
+        else radioMsg = antenna ? "No stations found yet. Press Scan to sweep the band." : "No stations on this dial yet."
+    }
+    function step(dir) { setFreq(bandFreq[band] + dir * bandInfo(band).step, false) }
+    function scanBand() {
+        if (!antenna) return
+        radioBusy = true; liveTuned = false; radioMsg = "Scanning " + bandNames[band] + "… (a few seconds)"
+        var b = band
+        run("lagoon-radio scan " + b, function (out) {
+            root.radioBusy = false
+            var j; try { j = JSON.parse(out) } catch (e) { root.radioMsg = "Scan failed."; return }
+            if (!j.ok) { root.radioMsg = j.error; return }
+            var s = Object.assign({}, root.scanned); s[b] = j.stations; root.scanned = s
+            root.radioMsg = j.stations.length ? "Found " + j.stations.length + " stations. ▶▶ steps through them." : "No strong stations found. Check the antenna and try again."
+            if (j.stations.length) root.setFreq(j.stations[0].khz, true)
+        })
+    }
+    function savePreset() {
+        if (band === "WEB") return
+        var khz = bandFreq[band], st = antenna ? null : stationAt(band, khz)
+        var p = presets.filter(function (x) { return !(x.band === band && x.khz === khz) })
+        p.push({ band: band, khz: khz, name: st ? st.name : "", url: st ? st.url : "" })
+        if (p.length > 12) p = p.slice(p.length - 12)
+        presets = p; run("lagoon-engine set-pref radio-presets " + q(JSON.stringify(p)))
+        radioMsg = "Saved " + presetName(p[p.length - 1]) + " to your presets."
+    }
+    function removePreset(i) {
+        var p = presets.slice(); p.splice(i, 1); presets = p
+        run("lagoon-engine set-pref radio-presets " + q(JSON.stringify(p)))
+    }
+    function playPreset(p) {
+        band = p.band
+        if (!antenna && p.url) { playStation({ name: p.name, url: p.url, khz: p.khz, desc: "" }, p.band); return }
+        setFreq(p.khz, true)
+    }
+
     function next() { if (queue.length) playQueue(queue, qIndex + 1) }
     function prev() { if (pos > 4) mpv(["seek", 0, "absolute"]); else if (queue.length) playQueue(queue, qIndex - 1) }
     function toggle() {
+        if (liveTuned && !idle) { mpv(["cycle", "mute"]); muted = !muted; return }
         if (idle) { playQueue(shown.length ? shown : tracks, 0); return }
         mpv(["cycle", "pause"]); paused = !paused
     }
-    function stop() { userStopped = true; mpv(["stop"]) }
+    function stop() { userStopped = true; mpv(["stop"]); if (liveTuned) { run("lagoon-radio stop"); liveTuned = false } }
     function seekTo(frac) { if (dur > 0) { mpv(["seek", frac * dur, "absolute"]); pos = frac * dur } }
     function setVolume(v) { volume = Math.round(Math.max(0, Math.min(100, v))); mpv(["set_property", "volume", volume]); volSave.restart() }
     function rate(path, stars) {
@@ -256,7 +426,7 @@ PlasmoidItem {
     Timer { id: eqApply; interval: 250; onTriggered: root.applyEq() }
     Timer { interval: 700; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.poll() }
 
-    Component.onCompleted: { run("lagoon-engine start"); loadPrefs(); refreshDevices() }
+    Component.onCompleted: { run("lagoon-engine start"); loadPrefs(); refreshDevices(); radioStatus() }
 
     FolderDialog {
         id: folderDialog
@@ -447,7 +617,7 @@ PlasmoidItem {
                         Layout.leftMargin: 4
                         TabPill { label: "Now Playing"; on: root.tab === 0; onClicked: root.tab = 0 }
                         TabPill { label: "Library"; on: root.tab === 1; onClicked: root.tab = 1 }
-                        TabPill { label: "Radio"; on: root.tab === 2; onClicked: root.tab = 2 }
+                        TabPill { label: "Radio"; on: root.tab === 2; onClicked: { root.tab = 2; root.radioStatus() } }
                         TabPill { label: "Devices"; on: root.tab === 3; onClicked: { root.tab = 3; root.refreshDevices() } }
                         Item { Layout.fillWidth: true }
                     }
@@ -652,35 +822,258 @@ PlasmoidItem {
                         }
                     }
 
-                    // ---------- Radio tab ----------
+                    // ---------- Radio tab: a tuner for SW · AM · FM · WB, plus Online ----------
                     ColumnLayout {
                         visible: root.tab === 2
                         Layout.fillWidth: true; Layout.fillHeight: true; Layout.margins: 14
-                        spacing: 8
-                        PlasmaComponents.Label { text: "Internet radio from SomaFM, free and listener-supported. Double-click to tune in."; color: root.text2 }
-                        Repeater {
-                            model: root.radio
+                        spacing: 10
+
+                        // where the sound comes from
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 8
+                            Kirigami.Icon { source: root.antenna ? "network-wireless-symbolic" : "network-workgroup"; Layout.preferredWidth: 22; Layout.preferredHeight: 22 }
+                            PlasmaComponents.Label {
+                                Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.text2
+                                text: root.band === "WEB" ? "Online stations from SomaFM, free and listener-supported."
+                                    : root.antenna ? "Live over the air from your radio stick (" + root.sdrModel + ")."
+                                    : root.sdr ? "Internet streams of real stations. Switch to Antenna for live over-the-air radio."
+                                    : "Internet streams of real stations, placed at their frequency. Plug in a USB radio stick (RTL-SDR) for live over-the-air radio."
+                            }
+                            TabPill { visible: root.sdr && root.band !== "WEB"; label: "📡 Antenna"; on: root.useAntenna; onClicked: root.setSource(true) }
+                            TabPill { visible: root.sdr && root.band !== "WEB"; label: "🌐 Internet"; on: !root.useAntenna; onClicked: root.setSource(false) }
+                            TabPill { visible: !root.sdr; label: "Look for a radio stick"; onClicked: root.radioStatus() }
+                        }
+
+                        // band switch
+                        RowLayout {
+                            spacing: 6
+                            Repeater {
+                                model: ["SW", "AM", "FM", "WB", "WEB"]
+                                delegate: TabPill {
+                                    required property string modelData
+                                    label: modelData === "WEB" ? "Online" : modelData
+                                    on: root.band === modelData
+                                    onClicked: root.setBand(modelData)
+                                    PlasmaComponents.ToolTip { text: root.bandNames[modelData]; visible: parent.containsMouse }
+                                }
+                            }
+                        }
+
+                        // the tuner: LCD display, dial with needle, buttons
+                        Glass {
+                            visible: root.band !== "WEB"
+                            Layout.fillWidth: true; Layout.preferredHeight: 214
+                            ColumnLayout {
+                                anchors.fill: parent; anchors.margins: 12; spacing: 10
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 12
+                                    // the LCD
+                                    Rectangle {
+                                        Layout.fillWidth: true; Layout.preferredHeight: 74; radius: 8
+                                        border.width: 1; border.color: "#405a6a7a"
+                                        gradient: Gradient {
+                                            GradientStop { position: 0; color: root.tone("#0b1418", "#030506") }
+                                            GradientStop { position: 1; color: root.tone("#05090c", "#000000") }
+                                        }
+                                        Rectangle { x: 4; y: 3; width: parent.width - 8; height: parent.height * 0.42; radius: 6; color: "#0affffff" }
+                                        RowLayout {
+                                            anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 14; spacing: 12
+                                            ColumnLayout {
+                                                spacing: 2
+                                                PlasmaComponents.Label { text: root.band; color: root.glow; font.pixelSize: 15; font.weight: Font.Bold; font.family: "DejaVu Sans Mono" }
+                                                PlasmaComponents.Label { text: root.antenna ? "ANT" : "NET"; color: root.antenna ? "#7dffb0" : root.text2; font.pixelSize: 11; font.family: "DejaVu Sans Mono" }
+                                            }
+                                            PlasmaComponents.Label {
+                                                text: root.freqText(root.band, root.bandFreq[root.band] || 0)
+                                                color: root.glow; font.pixelSize: 40; font.family: "DejaVu Sans Mono"; font.weight: Font.Bold
+                                                style: Text.Raised; styleColor: Qt.darker(root.deep, 2)
+                                            }
+                                            ColumnLayout {
+                                                spacing: 2; Layout.fillWidth: true
+                                                PlasmaComponents.Label { text: root.band === "WB" ? "MHz · WX" + root.wxChannel(root.bandFreq.WB) : root.freqUnit(root.band); color: root.glow; font.pixelSize: 13; font.family: "DejaVu Sans Mono" }
+                                                PlasmaComponents.Label {
+                                                    Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 12; color: root.text1
+                                                    readonly property var here: root.antenna ? null : root.stationAt(root.band, root.bandFreq[root.band] || 0)
+                                                    text: root.radioMode && root.tunedStation && root.tunedStation.band === root.band && root.tunedStation.khz === root.bandFreq[root.band] && !root.idle
+                                                          ? "● ON AIR" + (root.tunedStation.name ? "  " + root.tunedStation.name : "") : (here ? here.name : "")
+                                                }
+                                            }
+                                        }
+                                    }
+                                    // presets: save the station
+                                    PlasmaComponents.Button { text: "★ Save"; onClicked: root.savePreset(); Accessible.name: "Save this station to your presets" }
+                                }
+
+                                // the dial
+                                Item {
+                                    id: dial
+                                    Layout.fillWidth: true; Layout.preferredHeight: 62
+                                    readonly property var info: root.bandInfo(root.band)
+                                    function xOf(khz) { return (khz - info.lo) / (info.hi - info.lo) * width }
+                                    function khzAt(px) { return info.lo + Math.max(0, Math.min(1, px / width)) * (info.hi - info.lo) }
+                                    Rectangle {
+                                        anchors.fill: parent; radius: 6; border.width: 1; border.color: "#33c8d2dc"
+                                        gradient: Gradient {
+                                            GradientStop { position: 0; color: root.tone("#1a222b", "#08090a") }
+                                            GradientStop { position: 1; color: root.tone("#10161c", "#040405") }
+                                        }
+                                    }
+                                    Canvas {
+                                        id: scale
+                                        anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                                        property string b: root.band
+                                        property bool am: root.americas
+                                        onBChanged: requestPaint()
+                                        onAmChanged: requestPaint()
+                                        onWidthChanged: requestPaint()
+                                        onPaint: {
+                                            var c = getContext("2d"); c.reset()
+                                            var i = root.bandInfo(b), w = width, h = height
+                                            var X = function (k) { return (k - i.lo) / (i.hi - i.lo) * w }
+                                            c.strokeStyle = "#8fa2b4"; c.fillStyle = "#c3cfdb"; c.font = "10px sans-serif"; c.textAlign = "center"
+                                            var tick = function (k, big, label) {
+                                                var x = X(k); c.globalAlpha = big ? 0.9 : 0.45; c.lineWidth = big ? 1.5 : 1
+                                                c.beginPath(); c.moveTo(x, h - 10); c.lineTo(x, h - (big ? 26 : 18)); c.stroke()
+                                                if (label) { c.globalAlpha = 0.9; c.fillText(label, x, h - 30) }
+                                            }
+                                            if (b === "FM") { for (var f = 88000; f <= 108000; f += 1000) tick(f, f % 2000 === 0, f % 2000 === 0 ? String(f / 1000) : "") }
+                                            else if (b === "AM") { for (var a = 600; a <= 1700; a += 50) tick(a, a % 200 === 0, a % 200 === 0 ? String(a) : "") }
+                                            else if (b === "SW") {
+                                                for (var s = 3000; s <= 26000; s += 1000) tick(s, s % 5000 === 0, s % 5000 === 0 ? String(s / 1000) : "")
+                                                // the broadcast bands, by their wavelength in metres
+                                                var bands = [[3200, 3400, "90"], [3900, 4000, "75"], [4750, 5060, "60"], [5900, 6200, "49"], [7200, 7450, "41"], [9400, 9900, "31"],
+                                                             [11600, 12100, "25"], [13570, 13870, "22"], [15100, 15800, "19"], [17480, 17900, "16"], [18900, 19020, "15"], [21450, 21850, "13"], [25670, 26100, "11"]]
+                                                c.globalAlpha = 0.5; c.fillStyle = root.deep
+                                                for (var j = 0; j < bands.length; j++) c.fillRect(X(bands[j][0]), h - 8, Math.max(2, X(bands[j][1]) - X(bands[j][0])), 4)
+                                                c.globalAlpha = 0.8; c.fillStyle = "#8fa2b4"; c.font = "9px sans-serif"
+                                                for (var k2 = 0; k2 < bands.length; k2++) if (k2 % 2 === 1) c.fillText(bands[k2][2] + "m", X((bands[k2][0] + bands[k2][1]) / 2), h - 46)
+                                            }
+                                            else { for (var n = 0; n < 7; n++) tick(162400 + n * 25, true, "WX" + (n + 1)) }
+                                            c.globalAlpha = 1; c.textAlign = "left"; c.fillStyle = "#8fa2b4"; c.font = "9px sans-serif"
+                                            c.fillText(b === "AM" ? "kHz" : "MHz", 0, 10)
+                                        }
+                                    }
+                                    // the stations on this dial
+                                    Repeater {
+                                        model: root.markers(root.band)
+                                        delegate: Rectangle {
+                                            required property var modelData
+                                            x: 10 + (modelData.khz - dial.info.lo) / (dial.info.hi - dial.info.lo) * (dial.width - 20) - width / 2
+                                            y: dial.height - 10 - 4; width: 7; height: 7; radius: 3.5
+                                            color: root.glow; opacity: 0.85; border.width: 1; border.color: "#ffffff"
+                                        }
+                                    }
+                                    // the needle
+                                    Rectangle {
+                                        x: 10 + (root.bandFreq[root.band] - dial.info.lo) / (dial.info.hi - dial.info.lo) * (dial.width - 20) - width / 2
+                                        y: 4; width: 3; height: dial.height - 8; radius: 1.5
+                                        color: "#ff5a4a"
+                                        Rectangle { anchors.centerIn: parent; width: 9; height: parent.height; radius: 4; color: "#33ff5a4a" }
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                                        cursorShape: Qt.SizeHorCursor
+                                        Accessible.role: Accessible.Slider; Accessible.name: "Tuning dial"
+                                        onPressed: (e) => root.setFreq(dial.khzAt(e.x), false)
+                                        onPositionChanged: (e) => { if (pressed) root.setFreq(dial.khzAt(e.x), false) }
+                                        onWheel: (e) => root.step(e.angleDelta.y > 0 ? 1 : -1)
+                                    }
+                                }
+
+                                // tuning buttons
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 8
+                                    PlasmaComponents.Button { text: "◀◀"; onClicked: root.seek(-1); Accessible.name: "Previous station"
+                                        PlasmaComponents.ToolTip { text: "Previous station"; visible: parent.hovered } }
+                                    PlasmaComponents.Button { text: "◀"; onClicked: root.step(-1); Accessible.name: "Tune down"
+                                        PlasmaComponents.ToolTip { text: "Tune down one step"; visible: parent.hovered } }
+                                    PlasmaComponents.Button { text: "▶"; onClicked: root.step(1); Accessible.name: "Tune up"
+                                        PlasmaComponents.ToolTip { text: "Tune up one step"; visible: parent.hovered } }
+                                    PlasmaComponents.Button { text: "▶▶"; onClicked: root.seek(1); Accessible.name: "Next station"
+                                        PlasmaComponents.ToolTip { text: "Next station"; visible: parent.hovered } }
+                                    PlasmaComponents.Button { visible: root.antenna; text: "Scan"; enabled: !root.radioBusy; onClicked: root.scanBand()
+                                        PlasmaComponents.ToolTip { text: "Sweep the band for stations you can receive"; visible: parent.hovered } }
+                                    Item { Layout.fillWidth: true }
+                                    PlasmaComponents.BusyIndicator { visible: root.radioBusy; running: visible; Layout.preferredWidth: 22; Layout.preferredHeight: 22 }
+                                    PlasmaComponents.Label { text: root.radioMsg; color: root.text2; font.pixelSize: Kirigami.Theme.smallFont.pixelSize; elide: Text.ElideRight; Layout.maximumWidth: 420 }
+                                }
+                            }
+                        }
+
+                        // presets
+                        Flow {
+                            visible: root.band !== "WEB" && root.presets.length > 0
+                            Layout.fillWidth: true; spacing: 6
+                            PlasmaComponents.Label { text: "Presets:"; color: root.text2; height: 28; verticalAlignment: Text.AlignVCenter }
+                            Repeater {
+                                model: root.presets
+                                delegate: MouseArea {
+                                    id: presetChip
+                                    required property var modelData
+                                    required property int index
+                                    width: preText.implicitWidth + 34; height: 28; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    onClicked: (e) => { if (e.button === Qt.RightButton) root.removePreset(index); else root.playPreset(modelData) }
+                                    Accessible.role: Accessible.Button; Accessible.name: "Preset " + root.presetName(modelData)
+                                    Rectangle { anchors.fill: parent; radius: 14; color: presetChip.containsMouse ? root.tone("#2f8fbbe8", "#2f95e3f5") : "#14ffffff"; border.width: 1; border.color: "#40c8d2dc" }
+                                    PlasmaComponents.Label { id: preText; anchors.centerIn: parent; text: "★ " + modelData.band + " " + root.presetName(modelData).replace(modelData.band + " ", ""); color: root.text1; font.pixelSize: 12 }
+                                    PlasmaComponents.ToolTip { text: "Click to tune · right-click to remove"; visible: presetChip.containsMouse }
+                                }
+                            }
+                        }
+
+                        // the stations on this band (or the online ones)
+                        PlasmaComponents.Label {
+                            visible: root.band !== "WEB"
+                            text: root.antenna ? ((root.scanned[root.band] || []).length ? "Stations found by Scan" : "Press Scan to find the stations you can receive, or turn the dial.")
+                                               : "Stations on " + root.bandNames[root.band] + " (internet streams)"
+                            color: root.text2
+                        }
+                        ListView {
+                            id: stationList
+                            Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 4
+                            model: root.band === "WEB" ? root.radio
+                                 : root.antenna ? (root.scanned[root.band] || []).map(function (s) { return { name: "", khz: s.khz, url: "", desc: "Signal " + s.db + " dB above the noise" } })
+                                 : (root.netStations[root.band] || [])
                             delegate: MouseArea {
                                 id: station
                                 required property var modelData
-                                Layout.fillWidth: true; Layout.preferredHeight: 52
-                                hoverEnabled: true
-                                onDoubleClicked: root.playRadio(modelData)
-                                readonly property bool current: root.radioMode && root.nowPath === modelData.url && !root.idle
+                                width: stationList.width; height: 46
+                                hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                readonly property bool current: root.radioMode && !root.idle && root.tunedStation !== null
+                                    && (modelData.url ? root.tunedStation.url === modelData.url : (root.tunedStation.band === root.band && root.tunedStation.khz === modelData.khz))
+                                onClicked: {
+                                    if (root.band === "WEB") root.playRadio(modelData)
+                                    else if (root.antenna) root.setFreq(modelData.khz, true)
+                                    else root.playStation(modelData, root.band)
+                                }
+                                Accessible.role: Accessible.Button
+                                Accessible.name: (modelData.name || "") + " " + (modelData.khz ? root.freqText(root.band, modelData.khz) : "")
                                 Rectangle { anchors.fill: parent; radius: 8
                                     color: station.current ? Qt.rgba(0.56, 0.73, 0.91, 0.3) : (station.containsMouse ? root.tone("#1f8fbbe8", "#1f95e3f5") : "#0cffffff")
                                     border.width: 1; border.color: station.current ? root.glow : "#26c8d2dc" }
                                 RowLayout {
-                                    anchors.fill: parent; anchors.margins: 10; spacing: 12
-                                    Kirigami.Icon { source: "network-wireless"; Layout.preferredWidth: 26; Layout.preferredHeight: 26 }
+                                    anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 12
+                                    PlasmaComponents.Label {
+                                        visible: root.band !== "WEB"; Layout.preferredWidth: 78
+                                        text: station.modelData.khz ? root.freqText(root.band, station.modelData.khz) : "—"
+                                        color: root.glow; font.family: "DejaVu Sans Mono"; font.weight: Font.Bold
+                                    }
+                                    Kirigami.Icon { visible: root.band === "WEB"; source: "network-wireless"; Layout.preferredWidth: 24; Layout.preferredHeight: 24 }
                                     ColumnLayout { spacing: 0; Layout.fillWidth: true
-                                        PlasmaComponents.Label { text: station.modelData.name; color: root.text1; font.weight: Font.DemiBold }
-                                        PlasmaComponents.Label { text: station.modelData.desc; color: root.text2; font.pixelSize: Kirigami.Theme.smallFont.pixelSize } }
+                                        PlasmaComponents.Label { Layout.fillWidth: true; elide: Text.ElideRight; color: root.text1; font.weight: Font.DemiBold
+                                            text: station.modelData.name || (root.band === "WB" ? "Weather channel WX" + root.wxChannel(station.modelData.khz) : root.band + " " + root.freqText(root.band, station.modelData.khz) + " " + root.freqUnit(root.band)) }
+                                        PlasmaComponents.Label { Layout.fillWidth: true; elide: Text.ElideRight; text: station.modelData.desc || ""; color: root.text2; font.pixelSize: Kirigami.Theme.smallFont.pixelSize } }
                                     PlasmaComponents.Label { text: station.current ? "● On air" : ""; color: root.glow }
                                 }
                             }
+                            PlasmaComponents.Label {
+                                anchors.centerIn: parent; width: parent.width * 0.8; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
+                                visible: stationList.count === 0 && !root.radioBusy && root.band !== "WEB" && !root.antenna
+                                text: "No stations listed yet. Check your internet connection."
+                                color: root.text2
+                            }
                         }
-                        Item { Layout.fillHeight: true }
                     }
 
                     // ---------- Devices tab ----------

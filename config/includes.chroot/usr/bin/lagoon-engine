@@ -13,7 +13,7 @@
 #   lagoon-engine art FILE              print a path to the album art (embedded or folder.jpg)
 #   lagoon-engine prefs | set-pref KEY VALUE
 #   lagoon-engine ratings | rate FILE STARS
-#   lagoon-engine radio | devices
+#   lagoon-engine radio | devices      (live SW/AM/FM/WB radio: see lagoon-radio)
 #   lagoon-engine quit
 set -e
 
@@ -142,6 +142,8 @@ case "$1" in
   send) shift; start; send "$@" ;;
   status) alive && status || echo '{"request_id":9,"data":true,"error":"success"}' ;;
   play)
+    # playing anything else switches the radio stick's receiver off first (it frees the stick)
+    [ -f "$RUN/lagoon-sdr.pid" ] && command -v lagoon-radio >/dev/null && lagoon-radio stop >/dev/null 2>&1
     start
     send "{\"command\":[\"loadfile\",\"$(json_str "$2")\",\"replace\"]}" '{"command":["set_property","pause",false]}' >/dev/null ;;
   eq)
@@ -183,6 +185,6 @@ case "$1" in
       [ -d "$base" ] || continue
       for d in "$base"/*; do [ -d "$d" ] && printf '%s\t%s\n' "$(basename "$d")" "$d"; done
     done | sort -u ;;
-  quit) alive && send '{"command":["quit"]}' >/dev/null; rm -f "$SOCK" ;;
+  quit) [ -f "$RUN/lagoon-sdr.pid" ] && lagoon-radio stop >/dev/null 2>&1; alive && send '{"command":["quit"]}' >/dev/null; rm -f "$SOCK" ;;
   *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

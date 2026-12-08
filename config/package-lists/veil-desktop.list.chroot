@@ -77,6 +77,11 @@ qml6-module-qtmultimedia
 # file pickers (Coral Keys MIDI open/save, Shoreline attachments) and their Music/Downloads folders
 qml6-module-qtquick-dialogs
 qml6-module-qtcore
+# Reef Chess: the computer thinks on a background thread; the pieces are SVG pictures
+qml6-module-qtqml-workerscript
+qt6-svg-plugins
+# Lagoon Player live radio: rtl_fm/rtl_power for USB radio sticks (RTL-SDR), with their udev access rules
+rtl-sdr
 wireplumber
 udisks2
 upower

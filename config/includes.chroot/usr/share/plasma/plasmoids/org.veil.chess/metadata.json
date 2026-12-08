@@ -1,0 +1,14 @@
+{
+    "KPlugin": {
+        "Authors": [ { "Name": "Undertow" } ],
+        "Category": "Games",
+        "Description": "Play chess against the computer or a friend",
+        "Icon": "org.veil.chess",
+        "Id": "org.veil.chess",
+        "License": "GPL-3.0-or-later",
+        "Name": "Reef Chess",
+        "Version": "1.0"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
