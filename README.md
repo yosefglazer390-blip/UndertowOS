@@ -2,8 +2,13 @@
 
 A friendly everyday desktop with privacy underneath. Built on **Debian 13 "trixie"** with **KDE Plasma 6**, themed in **Undertow Graphite**: smoked graphite glass, glossy icon tiles and blue light streaks on slate.
 
-This is **Undertow 1.0.27** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, 18 wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
+This is **Undertow 1.0.28** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, 18 wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
 
+
+## Undertow 1.0.28
+
+- **Seashell Paint:** Undertow's own paint program, in the spirit of the classic Paint with a glossy Aero toolbar. Pencil, brush, spray can, eraser, fill bucket, colour picker and text; lines, rectangles, rounded rectangles and ellipses (outline, filled or both; hold Shift for straight lines, squares and circles); a size slider; two colours (left and right mouse button, X swaps them) from a 28-colour palette or any colour; undo and redo; zoom (Ctrl + scroll); new pictures in common sizes; open and save PNG, JPEG, BMP and WebP. Keyboard shortcuts for every tool. Opens pictures from My Files too (Open with → Seashell Paint).
+- **Tux Paint:** the much-loved drawing program for kids, with its stamps, is installed alongside it.
 
 ## Undertow 1.0.27
 

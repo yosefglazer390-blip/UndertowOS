@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Seashell Paint
+GenericName=Paint program
+Comment=Draw and paint: pencil, brush, spray can, fill, text, lines and shapes
+Exec=seashell-paint %f
+Icon=org.veil.paint
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;
+MimeType=image/png;image/jpeg;image/bmp;image/gif;image/webp;image/tiff;
+Keywords=paint;draw;drawing;mspaint;picture;sketch;

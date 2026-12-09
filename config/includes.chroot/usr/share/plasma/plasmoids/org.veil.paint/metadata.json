@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "Graphics",
+        "Description": "Seashell Paint: draw and paint, with pencil, brush, spray can, fill, text and shapes",
+        "Icon": "org.veil.paint",
+        "Id": "org.veil.paint",
+        "License": "GPL-3.0-or-later",
+        "Name": "Seashell Paint",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

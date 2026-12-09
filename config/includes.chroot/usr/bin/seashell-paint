@@ -1,0 +1,13 @@
+#!/bin/sh
+# Seashell Paint, Undertow's paint program.
+#   seashell-paint [FILE]   open it, with a picture if you give one
+# (The app picks up FILE from a note in your runtime folder, since its window can't be
+# handed a file directly. `seashell-paint --take` is how it reads, and clears, that note.)
+NOTE="${XDG_RUNTIME_DIR:-/tmp}/seashell-paint-open"
+case "$1" in
+  --take) [ -f "$NOTE" ] && { cat "$NOTE"; rm -f "$NOTE"; }; exit 0 ;;
+  "") ;;
+  *) f="$1"; case "$f" in file://*) f=$(printf '%s' "${f#file://}" | sed 's/%20/ /g') ;; esac
+     [ -f "$f" ] && readlink -f "$f" > "$NOTE" ;;
+esac
+exec plasmawindowed org.veil.paint

@@ -51,6 +51,7 @@ ICON_NAMES = {
     "keys":       ["org.veil.keys"],
     "chess":      ["org.veil.chess"],
     "mesocyclone": ["org.veil.mesocyclone", "weather-widget"],
+    "paint":      ["org.veil.paint"],
     "orb":        ORB_NAMES,      # the glowing Ω ring: Start button, installer, distro logo
 }
 SIZES = [256, 128, 64, 48, 32, 22]

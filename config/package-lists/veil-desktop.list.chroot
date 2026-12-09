@@ -128,3 +128,6 @@ python3-gi
 accountsservice
 # your Music, Pictures, Documents, Videos and Downloads folders
 xdg-user-dirs
+# Tux Paint, the drawing program for kids (alongside Undertow's own Seashell Paint)
+tuxpaint
+tuxpaint-stamps-default
