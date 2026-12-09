@@ -92,6 +92,8 @@ upower
 # --- Fonts (core set only, not every script) ---
 fonts-noto-core
 fonts-noto-mono
+# Chinese, Japanese and Korean (song titles, chats, web pages)
+fonts-noto-cjk
 
 # --- Desktop widgets (clock, weather, photo frame on the desktop) ---
 plasma-widgets-addons
@@ -119,3 +121,8 @@ firefox-esr
 plasma-discover
 plasma-discover-backend-flatpak
 flatpak
+# Lagoon Player's media controls (MPRIS) for the panel, lock screen and media keys
+python3-dbus
+python3-gi
+# Welcome to Undertow: change your own name and picture without a password
+accountsservice

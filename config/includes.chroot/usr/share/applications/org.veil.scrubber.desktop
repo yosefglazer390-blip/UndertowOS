@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Metadata Scrubber
+GenericName=Remove hidden info from files
+Comment=Remove the location, camera, author and other hidden details from photos and documents before you share them
+Exec=undertow-scrub %F
+Icon=edit-clear
+Terminal=false
+Categories=Utility;Security;
+MimeType=image/jpeg;image/png;image/webp;image/tiff;image/heic;application/pdf;
+Keywords=metadata;exif;gps;location;privacy;clean;scrub;mat2;

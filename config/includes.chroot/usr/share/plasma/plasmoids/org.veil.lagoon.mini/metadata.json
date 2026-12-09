@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "Multimedia",
+        "Description": "Lagoon Player's small player: sits on your desktop and plays your music, even with Lagoon closed",
+        "Icon": "multimedia-audio-player",
+        "Id": "org.veil.lagoon.mini",
+        "License": "GPL-3.0-or-later",
+        "Name": "Lagoon Mini Player",
+        "Version": "1.0",
+        "FormFactors": ["desktop", "tablet"]
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

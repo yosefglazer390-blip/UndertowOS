@@ -12,14 +12,13 @@ for f in "$DESKTOP"/*.desktop; do
   grep -qiE '^Exec=.*(install-debian|calamares)' "$f" && rm -f "$f"
 done
 TARGET="$DESKTOP/install-veil.desktop"
-[ -e "$TARGET" ] && exit 0
 
 cat > "$TARGET" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Install Undertow
 Comment=Install Undertow on this computer
-Exec=install-debian
+Exec=undertow-install
 Icon=veil-orb
 Terminal=false
 EOF

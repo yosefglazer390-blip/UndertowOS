@@ -1,0 +1,13 @@
+#!/bin/sh
+# Undertow: Lagoon Player's two small players.
+#  - The slim bar (LagoonMini.qml) is the player inside Lagoon's window and Shoreline.
+#    There's one copy of it, in the Lagoon Mini Player widget; this puts it next to
+#    Lagoon's and Shoreline's own files too.
+#  - The desktop widget (LagoonBlob.qml) is drawn entirely in QML; it needs nothing extra.
+set -e
+MINI=/usr/share/plasma/plasmoids/org.veil.lagoon.mini/contents
+for app in org.veil.lagoon org.veil.shoreline; do
+  install -m 0644 "$MINI/ui/LagoonMini.qml" "/usr/share/plasma/plasmoids/$app/contents/ui/LagoonMini.qml"
+done
+echo "veil: Lagoon's mini player added to Lagoon and Shoreline"
+

@@ -2,8 +2,8 @@
 # taskbar which app each window really is, so it shows the right icon and
 # groups the window with that app's pinned button.
 [General]
-count=6
-rules=undertow-shoreline,undertow-lagoon,undertow-guard,undertow-personalize,undertow-keys,undertow-chess
+count=8
+rules=undertow-shoreline,undertow-lagoon,undertow-guard,undertow-personalize,undertow-keys,undertow-chess,undertow-welcome,undertow-mesocyclone
 
 [undertow-shoreline]
 Description=Undertow: Shoreline window
@@ -63,4 +63,24 @@ wmclasscomplete=false
 title=Reef Chess
 titlematch=1
 desktopfile=org.veil.chess
+desktopfilerule=2
+
+[undertow-welcome]
+Description=Undertow: Welcome window
+wmclass=plasmawindowed
+wmclassmatch=2
+wmclasscomplete=false
+title=Welcome to Undertow
+titlematch=1
+desktopfile=org.veil.welcome
+desktopfilerule=2
+
+[undertow-mesocyclone]
+Description=Undertow: Mesocyclone window
+wmclass=plasmawindowed
+wmclassmatch=2
+wmclasscomplete=false
+title=Mesocyclone
+titlematch=1
+desktopfile=org.veil.mesocyclone
 desktopfilerule=2

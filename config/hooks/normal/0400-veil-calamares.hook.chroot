@@ -32,7 +32,8 @@ for dir in /usr/share/applications /etc/skel/Desktop /etc/xdg/autostart /usr/sha
     esac
     sed -i -e '/^Name\[/d' -e '/^GenericName\[/d' -e '/^Comment\[/d' -e '/^Keywords\[/d' \
            -e 's/^Name=.*/Name=Install Undertow/' -e 's/^GenericName=.*/GenericName=Installer/' \
-           -e 's/^Comment=.*/Comment=Install Undertow on this computer/' -e 's/^Icon=.*/Icon=veil-orb/' "$f"
+           -e 's/^Comment=.*/Comment=Install Undertow on this computer/' -e 's/^Icon=.*/Icon=veil-orb/' \
+           -e 's|^Exec=.*|Exec=undertow-install|' -e '/^TryExec=/d' "$f"
     echo "renamed installer launcher $f"
   done
 done

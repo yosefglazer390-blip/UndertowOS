@@ -523,6 +523,14 @@ PlasmoidItem {
                             }
                         }
 
+                        // Lagoon Player's mini player: music without leaving your chats
+                        LagoonMini {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: implicitHeight
+                            compact: true
+                            active: win.visible
+                        }
+
                         RowLayout {
                             Layout.fillWidth: true; spacing: 6
                             Pill { label: "Add a contact"; icon: "add-contact"; onClicked: { root.overlay = "add"; root.api({ cmd: "qr" }, function (r) { root.qrPath = r.ok ? r.path : "" }) } }

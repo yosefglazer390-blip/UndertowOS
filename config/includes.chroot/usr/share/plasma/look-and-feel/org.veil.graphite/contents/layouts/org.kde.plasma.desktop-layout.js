@@ -66,7 +66,7 @@ for (var i = 0; i < all.length; i++) {
         deskClock.currentConfigGroup = ["Appearance"];
         deskClock.writeConfig("showDate", true);
     }
-    place("org.kde.plasma.weather", 200, 150);
+    place("org.veil.mesocyclone.widget", 200, 170);   // Mesocyclone: weather over Tor
     var frame = place("org.kde.plasma.mediaframe", 370, 220);
     if (frame) {
         frame.currentConfigGroup = ["General"];

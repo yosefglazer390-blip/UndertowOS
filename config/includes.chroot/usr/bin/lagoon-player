@@ -2,10 +2,11 @@
 # Lagoon Player launcher.
 #   lagoon-player            open the player
 #   lagoon-player song.mp3   open it and play a song
-# Music stops when you close the window.
+# Music stops when you close the window, unless a mini player (on the desktop or in
+# Shoreline) is showing: then it keeps playing there.
 lagoon-engine start
 if [ -n "$1" ] && [ -e "$1" ]; then
   lagoon-engine play "$(readlink -f "$1")"
 fi
 plasmawindowed org.veil.lagoon
-lagoon-engine quit
+lagoon-engine keep-playing || lagoon-engine quit

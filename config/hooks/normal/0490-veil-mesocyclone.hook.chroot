@@ -1,0 +1,8 @@
+#!/bin/sh
+# Undertow: the Mesocyclone desktop widget uses the app's weather symbols and swirl.
+# There's one copy of each, in the app; this puts them next to the widget's files too.
+set -e
+APP=/usr/share/plasma/plasmoids/org.veil.mesocyclone/contents/ui
+WID=/usr/share/plasma/plasmoids/org.veil.mesocyclone.widget/contents/ui
+for f in WeatherIcon.qml Swirl.qml; do install -m 0644 "$APP/$f" "$WID/$f"; done
+echo "veil: Mesocyclone widget files in place"

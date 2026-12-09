@@ -1,0 +1,12 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Undertow"
+            }
+        ],
+        "Id": "VeilAquaCity",
+        "License": "CC-BY-SA-4.0",
+        "Name": "Aqua City"
+    }
+}

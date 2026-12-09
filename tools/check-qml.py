@@ -57,7 +57,12 @@ def check(path):
         elif stack and stack[-1][0] == "obj":
             m = re.match(r"(?:(?<=[\s;{])|^)((?:readonly\s+|required\s+|default\s+)*property\s+[\w<>.]+\s+(\w+)|([A-Za-z_][\w]*(?:\.[A-Za-z_]\w*)?)\s*:(?!:))", src[i:i+120])
             prev = src[i-1] if i else "\n"
-            if m and prev in " \t\n;{":
+            # a binding starts a statement: only spaces, or ; or {, before it on its line
+            # (so the "a" in "x ? a : b" is not mistaken for one)
+            j = i - 1
+            while j >= 0 and src[j] in " \t": j -= 1
+            starts = j < 0 or src[j] in "\n;{"
+            if m and prev in " \t\n;{" and starts:
                 name = m.group(2) or m.group(3)
                 decl = bool(m.group(2))
                 keys = stack[-1][1]

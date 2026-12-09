@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "System Information",
+        "Description": "Set up Undertow: your name, look, privacy level and extras",
+        "Icon": "veil-orb",
+        "Id": "org.veil.welcome",
+        "License": "GPL-3.0-or-later",
+        "Name": "Welcome to Undertow",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

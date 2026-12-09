@@ -1,0 +1,214 @@
+#!/usr/bin/python3
+"""undertow-scrub: Undertow's metadata scrubber. Removes the hidden information files
+carry (where a photo was taken, the camera or phone, the author's name, the software,
+edit history, comments, embedded thumbnails) before you share them.
+
+  undertow-scrub                 pick files, then scrub them
+  undertow-scrub FILE|FOLDER...  scrub these (folders: every file inside)
+  undertow-scrub --show FILE...  just show what's hidden in them
+  undertow-scrub --copies FILE...    scrub without asking, into clean copies
+  undertow-scrub --inplace FILE...   scrub without asking, the files themselves
+
+Right-click a file or folder in My Files for "Remove hidden info" and "Show hidden info".
+Uses mat2 (and its lightweight mode for PDFs, so their text stays selectable).
+"""
+import os, re, shutil, subprocess, sys
+
+TITLE = "Remove hidden info"
+MAX_FILES = 1000
+
+# what a metadata field is, in plain words
+KINDS = [
+    (r"gps|latitude|longitude|location|geo", "where it was taken (location)"),
+    (r"^(make|model)$|camera|lens|serial|device|focal|exposure|iso|fnumber|aperture|flash|shutter", "camera or phone details"),
+    (r"date|time|created|modif", "dates and times"),
+    (r"author|artist|creator|owner|copyright|by-line|byline|last.?modified.?by|company|manager|initials", "names (author, owner)"),
+    (r"software|producer|tool|application|generator|program|version|platform|encoder", "software used"),
+    (r"comment|description|subject|keyword|title|caption|note|rating|category", "titles, comments and keywords"),
+    (r"thumbnail|preview|icc|profile", "thumbnails and colour profiles"),
+    (r"revision|history|edit|template|xmp|instance|document.?id|uuid", "edit history and IDs"),
+]
+
+
+def kind_of(key):
+    k = key.strip().lower()
+    for pattern, name in KINDS:
+        if re.search(pattern, k):
+            return name
+    return "other details"
+
+
+def dialog(*args):
+    """kdialog, or a plain message when there's no desktop."""
+    if shutil.which("kdialog") and os.environ.get("DISPLAY", os.environ.get("WAYLAND_DISPLAY")):
+        return subprocess.run(["kdialog", "--title", TITLE, *args], capture_output=True, text=True)
+    text = next((a for a in args if not a.startswith("--")), "")
+    print(text)
+    return subprocess.CompletedProcess(args, 0, "", "")
+
+
+def popup(text, secs=8):
+    dialog("--passivepopup", text, str(secs))
+
+
+def collect(paths):
+    files = []
+    for p in paths:
+        p = os.path.abspath(p)
+        if os.path.isdir(p):
+            for root, dirs, names in os.walk(p):
+                dirs[:] = [d for d in dirs if not d.startswith(".")]
+                for n in sorted(names):
+                    if not n.startswith(".") and ".cleaned." not in n:
+                        files.append(os.path.join(root, n))
+        elif os.path.isfile(p):
+            files.append(p)
+        if len(files) > MAX_FILES:
+            break
+    return files[:MAX_FILES]
+
+
+def inspect(path):
+    """→ (supported, {field: value}) from mat2 --show."""
+    try:
+        p = subprocess.run(["mat2", "--show", path], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False, {}
+    out = (p.stdout + p.stderr).lower()
+    if p.returncode != 0 or "not supported" in out or "unsupported" in out:
+        return False, {}
+    fields = {}
+    for line in p.stdout.splitlines():
+        line = line.strip()
+        if not line or line.startswith("[") or line.lower().startswith("no metadata") or ":" not in line:
+            continue
+        key, _, val = line.partition(":")
+        key = key.strip()
+        if key and len(fields) < 400:
+            fields[key] = val.strip()
+    return True, fields
+
+
+def scrub(path, inplace):
+    cmd = ["mat2"]
+    if path.lower().endswith(".pdf"):
+        cmd.append("--lightweight")          # keep the PDF's text, only strip its metadata
+    if inplace:
+        cmd.append("--inplace")
+    cmd.append(path)
+    try:
+        return subprocess.run(cmd, capture_output=True, timeout=300).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+ORDER = [name for _, name in KINDS] + ["other details"]
+
+
+def summary(found, limit=8):
+    lines = []
+    for path, fields in found[:limit]:
+        kinds = sorted({kind_of(k) for k in fields}, key=ORDER.index)
+        lines.append("• %s: %s" % (os.path.basename(path), ", ".join(kinds)))
+    if len(found) > limit:
+        lines.append("• …and %d more" % (len(found) - limit))
+    return "\n".join(lines)
+
+
+def show(files):
+    parts = []
+    for f in files:
+        ok, fields = inspect(f)
+        name = os.path.basename(f)
+        if not ok:
+            parts.append(f"{name}\n  (Undertow can't read this kind of file)\n")
+        elif not fields:
+            parts.append(f"{name}\n  Nothing hidden. ✓\n")
+        else:
+            body = "\n".join(f"  {k}: {v[:120]}" for k, v in fields.items())
+            parts.append(f"{name}  [{', '.join(sorted({kind_of(k) for k in fields}, key=ORDER.index))}]\n{body}\n")
+    text = "\n".join(parts) or "No files."
+    tmp = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "undertow-scrub-report.txt")
+    with open(tmp, "w") as fh:
+        fh.write(text)
+    dialog("--textbox", tmp, "720", "480")
+    try: os.remove(tmp)
+    except OSError: pass
+
+
+def main(argv):
+    mode = "ask"
+    args = []
+    for a in argv[1:]:
+        if a in ("--show", "--copies", "--inplace"):
+            mode = a[2:]
+        elif a in ("-h", "--help"):
+            print(__doc__); return 0
+        else:
+            args.append(a)
+    if not shutil.which("mat2"):
+        dialog("--sorry", "The metadata scrubber (mat2) isn't installed.")
+        return 1
+    if not args:
+        r = dialog("--getopenfilename", os.path.expanduser("~"), "", "--multiple", "--separate-output")
+        args = [l for l in r.stdout.splitlines() if l.strip()]
+        if not args:
+            return 0
+    files = collect(args)
+    if not files:
+        popup("There were no files to check.")
+        return 0
+    if mode == "show":
+        show(files)
+        return 0
+
+    found, clean, unsupported = [], [], []
+    for f in files:
+        ok, fields = inspect(f)
+        if not ok:
+            unsupported.append(f)
+        elif fields:
+            found.append((f, fields))
+        else:
+            clean.append(f)
+
+    if not found:
+        msg = "Nothing hidden: " + ("this file is" if len(clean) == 1 else "these files are") + " already clean. ✓" if clean else "Undertow can't read these kinds of files."
+        if clean and unsupported:
+            msg += f" ({len(unsupported)} file(s) of a kind Undertow can't read were skipped.)"
+        popup(msg)
+        return 0
+
+    inplace = mode == "inplace"
+    if mode == "ask":
+        n = len(found)
+        text = ("%s hidden information:\n\n%s\n\n" % ("This file has" if n == 1 else f"{n} files have", summary(found)) +
+                "Remove it from the original%s, or make clean cop%s next to %s?" % ("" if n == 1 else "s", "y" if n == 1 else "ies", "it" if n == 1 else "them"))
+        if unsupported:
+            text += f"\n\n({len(unsupported)} file(s) of a kind Undertow can't read will be left alone.)"
+        r = dialog("--warningyesnocancel", text, "--yes-label", "Clean the original" + ("" if n == 1 else "s"),
+                   "--no-label", "Make clean cop" + ("y" if n == 1 else "ies"), "--cancel-label", "Cancel")
+        if r.returncode == 2:          # cancel
+            return 0
+        inplace = r.returncode == 0
+
+    done, failed = 0, []
+    for f, _ in found:
+        if scrub(f, inplace):
+            done += 1
+        else:
+            failed.append(f)
+
+    if inplace:
+        msg = f"Removed the hidden information from {done} file{'s' if done != 1 else ''}."
+    else:
+        msg = (f"Made {done} clean cop{'ies' if done != 1 else 'y'}, named “….cleaned.…”, next to the original{'s' if done != 1 else ''}. "
+               f"Share {'those' if done != 1 else 'that one'}.")
+    if failed:
+        msg += f" {len(failed)} couldn't be cleaned: " + ", ".join(os.path.basename(f) for f in failed[:4]) + ("…" if len(failed) > 4 else "")
+    popup(msg, 10)
+    return 0 if not failed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

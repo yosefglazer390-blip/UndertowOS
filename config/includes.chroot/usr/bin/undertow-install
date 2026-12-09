@@ -1,0 +1,35 @@
+#!/bin/sh
+# undertow-install: start the Undertow installer (Calamares) from the live desktop.
+# Calamares runs as root, so it's started through /usr/lib/veil/run-installer, which
+# hands it this desktop's display (Wayland or X11) explicitly; otherwise a root program
+# can't open a window on a Plasma Wayland desktop and nothing appears at all.
+T="Install Undertow"
+LOG=/tmp/undertow-install.log
+
+if pgrep -x calamares >/dev/null 2>&1; then
+  kdialog --title "$T" --passivepopup "The installer is already open." 4 2>/dev/null
+  exit 0
+fi
+if [ ! -d /run/live/medium ]; then
+  kdialog --title "$T" --msgbox "Undertow is already installed on this computer." 2>/dev/null
+  exit 0
+fi
+
+wl=""
+if [ -n "$WAYLAND_DISPLAY" ]; then
+  case "$WAYLAND_DISPLAY" in /*) wl="$WAYLAND_DISPLAY" ;; *) wl="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/$WAYLAND_DISPLAY" ;; esac
+fi
+
+# The live user can use sudo without a password; otherwise ask through polkit
+if sudo -n true 2>/dev/null; then
+  sudo -n /usr/lib/veil/run-installer "$wl" "${DISPLAY:-}" "${XAUTHORITY:-}" >"$LOG" 2>&1
+else
+  pkexec /usr/lib/veil/run-installer "$wl" "${DISPLAY:-}" "${XAUTHORITY:-}" >"$LOG" 2>&1
+fi
+rc=$?
+# 126/127: the password prompt was cancelled. 0: finished or closed normally.
+case $rc in
+  0|126|127) exit 0 ;;
+esac
+kdialog --title "$T" --detailedsorry "The installer couldn't start (error $rc)." "$(tail -n 25 "$LOG" 2>/dev/null)" 2>/dev/null
+exit $rc

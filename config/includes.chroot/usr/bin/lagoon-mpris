@@ -1,0 +1,327 @@
+#!/usr/bin/python3
+"""lagoon-mpris: Lagoon Player's media controls for the rest of the desktop (MPRIS).
+
+With this running, Plasma sees Lagoon like any music player: the media controls in
+the panel and on the lock screen, the keyboard's play / pause / next / previous
+keys, and the album art all work, whether or not Lagoon's window is open.
+
+It talks to Lagoon's engine (mpv) over the same socket Lagoon uses, and quits by
+itself when the engine stops. `lagoon-engine start` starts it.
+"""
+import json, os, socket, subprocess, sys, urllib.parse
+
+import dbus
+import dbus.service
+import dbus.mainloop.glib
+from gi.repository import GLib
+
+RUN = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+SOCK = os.path.join(RUN, "lagoon-mpv.sock")
+BUS_NAME = "org.mpris.MediaPlayer2.lagoon"
+PATH = "/org/mpris/MediaPlayer2"
+ROOT_IF = "org.mpris.MediaPlayer2"
+PLAYER_IF = "org.mpris.MediaPlayer2.Player"
+PROPS_IF = "org.freedesktop.DBus.Properties"
+POLL_MS = 500
+
+
+class Engine:
+    """A tiny client for mpv's JSON IPC."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def _talk(self, commands):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(0.6)
+        try:
+            s.connect(self.path)
+            payload = "".join(json.dumps({"command": c, "request_id": i + 1}) + "\n" for i, c in enumerate(commands))
+            s.sendall(payload.encode())
+            replies, buf = {}, b""
+            while len(replies) < len(commands):
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    try:
+                        msg = json.loads(line)
+                    except ValueError:
+                        continue
+                    if "request_id" in msg:
+                        replies[msg["request_id"]] = msg.get("data") if msg.get("error") == "success" else None
+            return [replies.get(i + 1) for i in range(len(commands))]
+        finally:
+            s.close()
+
+    def get(self, *names):
+        return self._talk([["get_property", n] for n in names])
+
+    def do(self, *commands):
+        try:
+            self._talk(list(commands))
+        except OSError:
+            pass
+
+
+def read_pref(key, default=""):
+    path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "lagoon", "prefs")
+    try:
+        found = default
+        for line in open(path):
+            if line.startswith(key + "="):
+                found = line.split("=", 1)[1].strip()
+        return found
+    except OSError:
+        return default
+
+
+def engine_cmd(*args):
+    """Run lagoon-engine (for the things it does better: starting the library, album art)."""
+    try:
+        return subprocess.run(["lagoon-engine", *args], capture_output=True, text=True, timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+class Lagoon(dbus.service.Object):
+    def __init__(self, bus, engine):
+        self.bus_name = dbus.service.BusName(BUS_NAME, bus, do_not_queue=True)
+        super().__init__(self.bus_name, PATH)
+        self.engine = engine
+        self.state = {}
+        self.art = {}            # path -> art file
+        self.misses = 0
+        self.last_pos = 0.0
+        self.last_tick = GLib.get_monotonic_time()
+
+    # ---------- reading the engine ----------
+    def snapshot(self):
+        names = ("pause", "idle-active", "path", "media-title", "metadata", "duration", "time-pos",
+                 "volume", "playlist-pos", "playlist-count", "loop-playlist", "loop-file")
+        vals = self.engine.get(*names)
+        return dict(zip(names, vals))
+
+    def status(self, s):
+        if s.get("idle-active") or not s.get("path"):
+            return "Stopped"
+        return "Paused" if s.get("pause") else "Playing"
+
+    def metadata(self, s):
+        path = s.get("path") or ""
+        meta = s.get("metadata") or {}
+        low = {str(k).lower(): v for k, v in meta.items()}
+        pos = s.get("playlist-pos")
+        track = "/org/veil/lagoon/track/%d" % (pos if isinstance(pos, int) and pos >= 0 else 0)
+        md = {"mpris:trackid": dbus.ObjectPath(track)}
+        if not path:
+            return dbus.Dictionary(md, signature="sv")
+        title = low.get("title") or s.get("media-title") or os.path.splitext(os.path.basename(path))[0]
+        md["xesam:title"] = dbus.String(title)
+        artist = low.get("artist") or low.get("icy-name") or ""
+        if artist:
+            md["xesam:artist"] = dbus.Array([dbus.String(artist)], signature="s")
+        if low.get("album"):
+            md["xesam:album"] = dbus.String(low["album"])
+        dur = s.get("duration")
+        if isinstance(dur, (int, float)) and dur > 0:
+            md["mpris:length"] = dbus.Int64(int(dur * 1_000_000))
+        if "://" in path:
+            md["xesam:url"] = dbus.String(path)
+        else:
+            md["xesam:url"] = dbus.String("file://" + urllib.parse.quote(path))
+            art = self.art.get(path)
+            if art is None:
+                art = engine_cmd("art", path)
+                self.art[path] = art
+            if art:
+                md["mpris:artUrl"] = dbus.String("file://" + urllib.parse.quote(art))
+        return dbus.Dictionary(md, signature="sv")
+
+    def player_props(self, s=None):
+        s = s if s is not None else self.state
+        count = s.get("playlist-count") or 0
+        pos = s.get("playlist-pos")
+        pos = pos if isinstance(pos, int) else -1
+        looping = s.get("loop-playlist") not in (None, False, "no")
+        one = s.get("loop-file") not in (None, False, "no")
+        has = bool(s.get("path")) and not s.get("idle-active")
+        dur = s.get("duration")
+        vol = s.get("volume")
+        return {
+            "PlaybackStatus": dbus.String(self.status(s)),
+            "LoopStatus": dbus.String("Track" if one else "Playlist" if looping else "None"),
+            "Rate": dbus.Double(1.0),
+            "MinimumRate": dbus.Double(1.0),
+            "MaximumRate": dbus.Double(1.0),
+            "Shuffle": dbus.Boolean(read_pref("shuffle") == "on"),
+            "Metadata": self.metadata(s),
+            "Volume": dbus.Double((vol if isinstance(vol, (int, float)) else 70) / 100.0),
+            "Position": dbus.Int64(int((s.get("time-pos") or 0) * 1_000_000)),
+            "CanGoNext": dbus.Boolean(count > 1 and (looping or pos < count - 1)),
+            "CanGoPrevious": dbus.Boolean(has),
+            "CanPlay": dbus.Boolean(True),
+            "CanPause": dbus.Boolean(True),
+            "CanSeek": dbus.Boolean(has and isinstance(dur, (int, float)) and dur > 0),
+            "CanControl": dbus.Boolean(True),
+        }
+
+    def root_props(self):
+        return {
+            "CanQuit": dbus.Boolean(True),
+            "CanRaise": dbus.Boolean(True),
+            "CanSetFullscreen": dbus.Boolean(False),
+            "Fullscreen": dbus.Boolean(False),
+            "HasTrackList": dbus.Boolean(False),
+            "Identity": dbus.String("Lagoon Player"),
+            "DesktopEntry": dbus.String("org.veil.lagoon"),
+            "SupportedUriSchemes": dbus.Array(["file", "http", "https"], signature="s"),
+            "SupportedMimeTypes": dbus.Array(["audio/mpeg", "audio/ogg", "audio/flac", "audio/mp4",
+                                              "audio/aac", "audio/x-wav", "audio/opus"], signature="s"),
+        }
+
+    def poll(self):
+        try:
+            s = self.snapshot()
+        except OSError:
+            self.misses += 1
+            if self.misses >= 6:          # the engine has stopped: so do we
+                loop.quit()
+                return False
+            return True
+        self.misses = 0
+        old = self.player_props(self.state) if self.state else {}
+        new = self.player_props(s)
+        changed = {k: v for k, v in new.items() if k != "Position" and old.get(k) != v}
+        # a jump in position (not just time passing) is announced as Seeked
+        now = GLib.get_monotonic_time()
+        pos = s.get("time-pos") or 0.0
+        expected = self.last_pos + ((now - self.last_tick) / 1e6 if self.status(self.state or s) == "Playing" else 0)
+        same_track = self.state.get("path") == s.get("path")
+        self.state = s
+        self.last_pos, self.last_tick = pos, now
+        if changed:
+            self.PropertiesChanged(PLAYER_IF, changed, [])
+        if same_track and abs(pos - expected) > 1.5:
+            self.Seeked(dbus.Int64(int(pos * 1_000_000)))
+        return True
+
+    def refresh_soon(self):
+        GLib.timeout_add(120, lambda: (self.poll(), False)[1])
+
+    # ---------- org.freedesktop.DBus.Properties ----------
+    @dbus.service.method(PROPS_IF, in_signature="ss", out_signature="v")
+    def Get(self, interface, prop):
+        return self.GetAll(interface)[prop]
+
+    @dbus.service.method(PROPS_IF, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, interface):
+        if interface == ROOT_IF:
+            return self.root_props()
+        if interface == PLAYER_IF:
+            try:
+                self.state = self.snapshot()      # Position must be fresh
+            except OSError:
+                pass
+            return self.player_props()
+        raise dbus.exceptions.DBusException("org.freedesktop.DBus.Error.UnknownInterface", interface)
+
+    @dbus.service.method(PROPS_IF, in_signature="ssv")
+    def Set(self, interface, prop, value):
+        if interface == PLAYER_IF and prop == "Volume":
+            self.engine.do(["set_property", "volume", max(0.0, min(100.0, float(value) * 100))])
+            engine_cmd("set-pref", "volume", str(int(max(0.0, min(1.0, float(value))) * 100)))
+            self.refresh_soon()
+        elif interface == PLAYER_IF and prop == "LoopStatus":
+            engine_cmd("repeat", {"None": "off", "Track": "one"}.get(str(value), "all"))
+            self.refresh_soon()
+        elif interface == PLAYER_IF and prop == "Shuffle":
+            engine_cmd("shuffle", "on" if bool(value) else "off")
+            self.refresh_soon()
+
+    @dbus.service.signal(PROPS_IF, signature="sa{sv}as")
+    def PropertiesChanged(self, interface, changed, invalidated):
+        pass
+
+    # ---------- org.mpris.MediaPlayer2 ----------
+    @dbus.service.method(ROOT_IF)
+    def Raise(self):
+        if subprocess.run(["pgrep", "-u", str(os.getuid()), "-f", "plasmawindowed org.veil.lagoon"],
+                          capture_output=True).returncode != 0:
+            subprocess.Popen(["lagoon-player"], start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    @dbus.service.method(ROOT_IF)
+    def Quit(self):
+        engine_cmd("quit")
+        loop.quit()
+
+    # ---------- org.mpris.MediaPlayer2.Player ----------
+    @dbus.service.method(PLAYER_IF)
+    def Next(self):
+        engine_cmd("next"); self.refresh_soon()
+
+    @dbus.service.method(PLAYER_IF)
+    def Previous(self):
+        engine_cmd("prev"); self.refresh_soon()
+
+    @dbus.service.method(PLAYER_IF)
+    def Pause(self):
+        self.engine.do(["set_property", "pause", True]); self.refresh_soon()
+
+    @dbus.service.method(PLAYER_IF)
+    def PlayPause(self):
+        engine_cmd("toggle"); self.refresh_soon()
+
+    @dbus.service.method(PLAYER_IF)
+    def Play(self):
+        if self.status(self.state) == "Paused":
+            self.engine.do(["set_property", "pause", False])
+        elif self.status(self.state) == "Stopped":
+            engine_cmd("toggle")
+        self.refresh_soon()
+
+    @dbus.service.method(PLAYER_IF)
+    def Stop(self):
+        engine_cmd("stop"); self.refresh_soon()
+
+    @dbus.service.method(PLAYER_IF, in_signature="x")
+    def Seek(self, offset):
+        self.engine.do(["seek", offset / 1_000_000, "relative"]); self.refresh_soon()
+
+    @dbus.service.method(PLAYER_IF, in_signature="ox")
+    def SetPosition(self, track_id, position):
+        if str(track_id) == str(self.metadata(self.state).get("mpris:trackid")):
+            self.engine.do(["seek", position / 1_000_000, "absolute"]); self.refresh_soon()
+
+    @dbus.service.method(PLAYER_IF, in_signature="s")
+    def OpenUri(self, uri):
+        target = urllib.parse.unquote(uri[7:]) if uri.startswith("file://") else uri
+        engine_cmd("play", target); self.refresh_soon()
+
+    @dbus.service.signal(PLAYER_IF, signature="x")
+    def Seeked(self, position):
+        pass
+
+
+def main():
+    global loop
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    bus = dbus.SessionBus()
+    if bus.name_has_owner(BUS_NAME):
+        return 0                           # already running
+    try:
+        player = Lagoon(bus, Engine(SOCK))
+    except dbus.exceptions.NameExistsException:
+        return 0
+    loop = GLib.MainLoop()
+    player.poll()
+    GLib.timeout_add(POLL_MS, player.poll)
+    loop.run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

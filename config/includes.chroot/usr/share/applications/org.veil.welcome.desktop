@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome to Undertow
+GenericName=First-run setup
+Comment=Set your name, look, privacy level and extras
+Exec=undertow-welcome
+Icon=veil-orb
+Terminal=false
+Categories=Settings;System;
+Keywords=welcome;setup;first;start;tour;

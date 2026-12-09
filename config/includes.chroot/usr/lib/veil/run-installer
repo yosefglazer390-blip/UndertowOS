@@ -1,0 +1,28 @@
+#!/bin/sh
+# Undertow: run Calamares as root on the live desktop's own display. Runs as root
+# (sudo or pkexec, from undertow-install). Live system only.
+#   run-installer WAYLAND_SOCKET DISPLAY XAUTHORITY
+[ "$(id -u)" -eq 0 ] || { echo "run-installer must run as root" >&2; exit 1; }
+[ -d /run/live/medium ] || { echo "The installer only runs from the live USB." >&2; exit 1; }
+
+wl="$1"; dpy="$2"; xa="$3"
+case "$wl"  in ""|/run/user/[0-9]*/wayland-[0-9]*) ;; *) echo "unexpected Wayland socket: $wl" >&2; exit 2 ;; esac
+case "$dpy" in ""|:[0-9]*) ;; *) echo "unexpected DISPLAY: $dpy" >&2; exit 2 ;; esac
+
+export XDG_RUNTIME_DIR=/run/user/0
+mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
+unset WAYLAND_DISPLAY DISPLAY XAUTHORITY QT_QPA_PLATFORM
+if [ -n "$wl" ] && [ -S "$wl" ]; then
+  export WAYLAND_DISPLAY="$wl" QT_QPA_PLATFORM="wayland;xcb"
+fi
+if [ -n "$dpy" ]; then
+  export DISPLAY="$dpy"
+  [ -n "$xa" ] && [ -f "$xa" ] && export XAUTHORITY="$xa"
+  [ -n "$WAYLAND_DISPLAY" ] || export QT_QPA_PLATFORM=xcb
+fi
+[ -n "$WAYLAND_DISPLAY$DISPLAY" ] || { echo "No desktop display found to show the installer on." >&2; exit 2; }
+
+# Undertow's look, and a log for if anything goes wrong
+export QT_QUICK_CONTROLS_STYLE=org.kde.desktop
+echo "run-installer: WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} DISPLAY=${DISPLAY:-} QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-}"
+exec /usr/bin/calamares -d

@@ -14,8 +14,8 @@ Live ISO on Debian 13 + KDE Plasma 6; global theme, window frames, panel, Kvantu
 - Next: unlock the Vault on the login screen itself; keep chosen settings (Wi-Fi passwords, wallpaper) in the Vault too.
 
 ## Milestone 3: Undertow apps and first-run
-- First-run setup (name, wallpaper, privacy level) as a small Qt/QML app.
-- ✅ Lagoon Player skin + playlist (0.3), 10-band equaliser, and live radio (SW / AM / FM / WB) with an RTL-SDR stick or internet streams (1.0.22). Next: MPRIS so Plasma media controls see it, album art.
+- ✅ First-run setup (1.0.26): Welcome to Undertow, with name and picture, theme and wallpaper, privacy level and extras.
+- ✅ Lagoon Player skin + playlist (0.3), 10-band equaliser, and live radio (SW / AM / FM / WB) with an RTL-SDR stick or internet streams (1.0.22). ✅ Media controls (MPRIS) with album art, and a mini player for the desktop and Shoreline (1.0.26).
 - ✅ Calamares installer branding (1.0.24): the new Ω-and-waves logo, welcome page, Aero buttons and progress bar, app-tour slideshow, GitHub links.
 - ✅ Reef Chess (with a coach, game review and hints) and the Coral Keys piano with a sequencer and MIDI import / export.
 

@@ -1,0 +1,49 @@
+#!/bin/sh
+# undertow-welcome: "Welcome to Undertow", the first-run setup.
+#
+#   undertow-welcome               open it
+#   undertow-welcome --first-run   open it if this is your first login to an installed
+#                                  Undertow (run at login; does nothing otherwise)
+#   undertow-welcome info          name=, face=, live=, faces= (for the app)
+#   undertow-welcome set-name NAME your full name (login screen, Start menu)
+#   undertow-welcome set-face FILE your picture
+#   undertow-welcome done          finished: close the window
+FLAG="${XDG_CONFIG_HOME:-$HOME/.config}/veil/welcome-done"
+ACCOUNT="/org/freedesktop/Accounts/User$(id -u)"
+
+accounts() { # METHOD ARG: change your own account through AccountsService (no password needed)
+  gdbus call --system --dest org.freedesktop.Accounts --object-path "$ACCOUNT" \
+    --method "org.freedesktop.Accounts.User.$1" "$2" >/dev/null 2>&1
+}
+
+case "${1:-open}" in
+  --first-run)
+    [ -e "$FLAG" ] && exit 0
+    [ -d /run/live/medium ] && exit 0          # the live USB: the installer comes first
+    mkdir -p "$(dirname "$FLAG")"; touch "$FLAG"   # once, even if it's closed early
+    exec plasmawindowed org.veil.welcome ;;
+  open) exec plasmawindowed org.veil.welcome ;;
+  info)
+    name=$(getent passwd "$(id -un)" | cut -d: -f5 | cut -d, -f1)
+    echo "name=$name"
+    face=""; [ -f "$HOME/.face.icon" ] && face=$(readlink -f "$HOME/.face.icon")
+    echo "face=$face"
+    [ -d /run/live/medium ] && echo "live=1" || echo "live=0"
+    faces=""
+    for f in /usr/share/plasma/avatars/*.png /usr/share/plasma/avatars/photos/*.png /usr/share/plasma/avatars/photos/*.jpg; do
+      [ -f "$f" ] && faces="$faces|$f"
+    done
+    echo "faces=${faces#|}" ;;
+  set-name)
+    n=$(printf '%s' "$2" | tr -d ':,\n' | cut -c1-64)
+    [ -n "$n" ] || exit 0
+    accounts SetRealName "$n" || { echo "Couldn't change your name here; try System Settings → Users." >&2; exit 1; } ;;
+  set-face)
+    [ -f "$2" ] || exit 2
+    cp -f "$2" "$HOME/.face.icon" 2>/dev/null
+    accounts SetIconFile "$2" || { echo "Couldn't set your picture for the login screen." >&2; exit 1; } ;;
+  done)
+    mkdir -p "$(dirname "$FLAG")"; touch "$FLAG"
+    pkill -u "$(id -u)" -f "plasmawindowed org.veil.welcome" ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

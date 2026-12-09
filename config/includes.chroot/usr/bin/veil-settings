@@ -191,9 +191,9 @@ set_panel_size() {
 set_widgets() {
   case "$1" in
     off)
-      plasma_js "desktops().forEach(function(d){['org.kde.plasma.digitalclock','org.kde.plasma.weather','org.kde.plasma.mediaframe'].forEach(function(t){d.widgets(t).forEach(function(w){w.remove();});});});" ;;
+      plasma_js "desktops().forEach(function(d){['org.kde.plasma.digitalclock','org.veil.mesocyclone.widget','org.kde.plasma.mediaframe'].forEach(function(t){d.widgets(t).forEach(function(w){w.remove();});});});" ;;
     on)
-      plasma_js "desktops().forEach(function(d){if(d.widgets('org.kde.plasma.digitalclock').length)return;var W=1280;try{W=screenGeometry(d.screen).width;}catch(e){}var x=W-340;function add(n,y,h){try{return d.addWidget(n,x,y,300,h);}catch(e){try{return d.addWidget(n);}catch(e2){return null;}}}var c=add('org.kde.plasma.digitalclock',30,150);if(c){c.currentConfigGroup=['Appearance'];c.writeConfig('showDate',true);}add('org.kde.plasma.weather',200,150);var f=add('org.kde.plasma.mediaframe',370,220);if(f){f.currentConfigGroup=['General'];f.writeConfig('pathList',['file:///usr/share/wallpapers/VeilSlate/contents/images/']);}});" ;;
+      plasma_js "desktops().forEach(function(d){if(d.widgets('org.kde.plasma.digitalclock').length)return;var W=1280;try{W=screenGeometry(d.screen).width;}catch(e){}var x=W-340;function add(n,y,h){try{return d.addWidget(n,x,y,300,h);}catch(e){try{return d.addWidget(n);}catch(e2){return null;}}}var c=add('org.kde.plasma.digitalclock',30,150);if(c){c.currentConfigGroup=['Appearance'];c.writeConfig('showDate',true);}add('org.veil.mesocyclone.widget',200,150);var f=add('org.kde.plasma.mediaframe',370,220);if(f){f.currentConfigGroup=['General'];f.writeConfig('pathList',['file:///usr/share/wallpapers/VeilSlate/contents/images/']);}});" ;;
     *) echo "widgets: on|off" >&2; exit 2 ;;
   esac
   remember widgets "$1"

@@ -6,6 +6,18 @@
 #   lagoon-engine send JSON...          send mpv commands, print replies
 #   lagoon-engine status                playback state as JSON lines (request ids 1-9)
 #   lagoon-engine play FILE|URL         load and play
+#   lagoon-engine play-list I FILE...   play a list, starting at item I; the engine moves
+#                                       on by itself, even with Lagoon's window closed
+#   lagoon-engine toggle | next | prev | stop
+#                                       for the mini players and media keys; toggle starts
+#                                       your library when nothing is loaded
+#   lagoon-engine shuffle on|off|toggle mix up what plays next (remembered)
+#   lagoon-engine repeat off|all|one|cycle   repeat nothing, the whole list, or one song
+#   lagoon-engine mute                  mute / unmute
+#   lagoon-engine mini-alive            a mini player is showing (keeps music on when the
+#                                       big window closes)
+#   lagoon-engine keep-playing          exit 0 if music should keep going after the window closes
+#   lagoon-engine desktop-mini          put the Lagoon Mini Player widget on the desktop
 #   lagoon-engine eq on G1 ... G10      set the 10-band equaliser (dB, -12..12)
 #   lagoon-engine eq off
 #   lagoon-engine eq-test               check the equaliser and print what mpv says
@@ -78,6 +90,10 @@ start() {
        --input-ipc-server="$SOCK" --volume="$(pref volume 70)" --replaygain=track \
        >/dev/null 2>&1 < /dev/null &
   for i in $(seq 1 50); do alive && break; sleep 0.1; done
+  # media keys, the panel's media controls and the lock screen (MPRIS)
+  if command -v lagoon-mpris >/dev/null 2>&1 && ! pgrep -u "$(id -u)" -f "lagoon-mpris" >/dev/null 2>&1; then
+    setsid lagoon-mpris >/dev/null 2>&1 < /dev/null &
+  fi
   # restore the equaliser
   if [ "$(pref eq on)" = on ]; then
     eq_set $(pref gains "0 0 0 0 0 0 0 0 0 0") >/dev/null
@@ -93,7 +109,13 @@ status() {
        '{"command":["get_property","path"],"request_id":6}' \
        '{"command":["get_property","volume"],"request_id":7}' \
        '{"command":["get_property","audio-bitrate"],"request_id":8}' \
-       '{"command":["get_property","idle-active"],"request_id":9}'
+       '{"command":["get_property","idle-active"],"request_id":9}' \
+       '{"command":["get_property","playlist-pos"],"request_id":10}' \
+       '{"command":["get_property","playlist-count"],"request_id":11}' \
+       '{"command":["get_property","mute"],"request_id":12}'
+  # shuffle and repeat are Lagoon's own settings
+  printf '{"request_id":13,"data":"%s","error":"success"}\n' "$(pref shuffle off)"
+  printf '{"request_id":14,"data":"%s","error":"success"}\n' "$(pref repeat all)"
 }
 
 scan() {
@@ -123,6 +145,59 @@ scan() {
   done
 }
 
+prop() { # one mpv property's value (as JSON)
+  send "{\"command\":[\"get_property\",\"$1\"],\"request_id\":77}" | sed -n 's/.*"data":\(.*\),"request_id".*/\1/p' | head -n1
+}
+
+play_list() { # I FILE...: the whole list goes to mpv, which then plays on by itself
+  i="$1"; shift
+  [ $# -gt 0 ] || return 0
+  [ -f "$RUN/lagoon-sdr.pid" ] && command -v lagoon-radio >/dev/null && lagoon-radio stop >/dev/null 2>&1
+  start
+  {
+    echo '{"command":["stop"]}'
+    for f in "$@"; do printf '{"command":["loadfile","%s","append"]}\n' "$(json_str "$f")"; done
+    printf '{"command":["playlist-play-index",%d]}\n' "$i"
+    echo '{"command":["set_property","pause",false]}'
+  } | socat -t 1 - "UNIX-CONNECT:$SOCK" >/dev/null 2>&1 || true
+  apply_repeat "$(pref repeat all)"
+  [ "$(pref shuffle off)" = on ] && send '{"command":["playlist-shuffle"]}' >/dev/null
+  return 0
+}
+
+apply_repeat() { # off | all | one
+  case "$1" in
+    off) send '{"command":["set_property","loop-playlist","no"]}' '{"command":["set_property","loop-file","no"]}' >/dev/null ;;
+    one) send '{"command":["set_property","loop-playlist","inf"]}' '{"command":["set_property","loop-file","inf"]}' >/dev/null ;;
+    *)   send '{"command":["set_property","loop-playlist","inf"]}' '{"command":["set_property","loop-file","no"]}' >/dev/null ;;
+  esac
+}
+
+library_paths() {
+  dir=$(pref folder "$HOME/Music")
+  scan "$dir" | cut -f1
+}
+
+toggle() {
+  start
+  if [ "$(prop idle-active)" = true ]; then
+    if [ "$(prop playlist-count)" -gt 0 ] 2>/dev/null; then
+      p=$(prop playlist-pos); case "$p" in ''|-*) p=0 ;; esac
+      send "{\"command\":[\"playlist-play-index\",$p]}" '{"command":["set_property","pause",false]}' >/dev/null
+    else
+      # nothing loaded: play the music library from the top
+      tmp=$(mktemp); library_paths > "$tmp"
+      if [ -s "$tmp" ]; then
+        set --; while IFS= read -r f; do set -- "$@" "$f"; done < "$tmp"
+        play_list 0 "$@"
+      fi
+      rm -f "$tmp"
+    fi
+  else
+    send '{"command":["cycle","pause"]}' >/dev/null
+  fi
+}
+
 art() {
   f="$1"; [ -f "$f" ] || return 0
   d=$(dirname "$f")
@@ -145,7 +220,58 @@ case "$1" in
     # playing anything else switches the radio stick's receiver off first (it frees the stick)
     [ -f "$RUN/lagoon-sdr.pid" ] && command -v lagoon-radio >/dev/null && lagoon-radio stop >/dev/null 2>&1
     start
-    send "{\"command\":[\"loadfile\",\"$(json_str "$2")\",\"replace\"]}" '{"command":["set_property","pause",false]}' >/dev/null ;;
+    send "{\"command\":[\"loadfile\",\"$(json_str "$2")\",\"replace\"]}" '{"command":["set_property","loop-playlist","no"]}' \
+         '{"command":["set_property","pause",false]}' >/dev/null ;;
+  play-list) shift; i="${1:-0}"; shift; case "$i" in *[!0-9]*|'') i=0 ;; esac; play_list "$i" "$@" ;;
+  toggle) toggle ;;
+  next) alive && send '{"command":["playlist-next","force"]}' >/dev/null ;;
+  prev)
+    # back to the start of the song, or (in its first seconds) the song before
+    alive || exit 0
+    t=$(prop time-pos | cut -d. -f1)
+    if [ "${t:-0}" -gt 4 ] 2>/dev/null; then send '{"command":["seek",0,"absolute"]}' >/dev/null
+    else send '{"command":["playlist-prev","force"]}' >/dev/null; fi ;;
+  stop)
+    [ -f "$RUN/lagoon-sdr.pid" ] && lagoon-radio stop >/dev/null 2>&1
+    alive && send '{"command":["stop"]}' >/dev/null ;;
+  shuffle)
+    v="$2"; [ "$v" = toggle ] && { [ "$(pref shuffle off)" = on ] && v=off || v=on; }
+    case "$v" in on|off) ;; *) echo "usage: lagoon-engine shuffle on|off|toggle" >&2; exit 2 ;; esac
+    set_pref shuffle "$v"
+    if alive; then
+      [ "$v" = on ] && send '{"command":["playlist-shuffle"]}' >/dev/null || send '{"command":["playlist-unshuffle"]}' >/dev/null
+    fi
+    echo "shuffle=$v" ;;
+  repeat)
+    v="$2"
+    if [ "$v" = cycle ]; then case "$(pref repeat all)" in off) v=all ;; all) v=one ;; *) v=off ;; esac; fi
+    case "$v" in off|all|one) ;; *) echo "usage: lagoon-engine repeat off|all|one|cycle" >&2; exit 2 ;; esac
+    set_pref repeat "$v"
+    alive && apply_repeat "$v"
+    echo "repeat=$v" ;;
+  mute) alive && send '{"command":["cycle","mute"]}' >/dev/null ;;
+  mini-alive) touch "$RUN/lagoon-mini" ;;
+  desktop-mini)
+    # put the Lagoon Mini Player widget on the desktop (once), near the bottom right
+    script='var found = false;
+var ds = desktops();
+for (var i = 0; i < ds.length; i++) { if (ds[i].widgets("org.veil.lagoon.mini").length) found = true; }
+if (!found && ds.length) {
+  var d = ds[0]; var g = screenGeometry(d.screen);
+  d.addWidget("org.veil.lagoon.mini", g.width - 580, g.height - 560, 520, 478);
+}
+print(found ? "already" : "added");'
+    r=$(dbus-send --session --print-reply --dest=org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "string:$script" 2>&1 || true)
+    case "$r" in
+      *already*) msg="The mini player is already on your desktop." ;;
+      *added*) msg="The mini player is on your desktop now (bottom right). Drag it anywhere you like." ;;
+      *) msg="Couldn't add it automatically: right-click the desktop, choose Add Widgets, and pick Lagoon Mini Player." ;;
+    esac
+    echo "$msg"
+    kdialog --title "Lagoon Player" --passivepopup "$msg" 6 >/dev/null 2>&1 & ;;
+  keep-playing)
+    # a mini player (desktop or Shoreline) checked in during the last 15 seconds
+    [ -f "$RUN/lagoon-mini" ] && [ $(( $(date +%s) - $(stat -c %Y "$RUN/lagoon-mini") )) -lt 15 ] ;;
   eq)
     start
     if [ "$2" = off ]; then

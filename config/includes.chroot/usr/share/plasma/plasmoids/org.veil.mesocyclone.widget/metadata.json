@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "Environment and Weather",
+        "Description": "Mesocyclone on your desktop: now, today and the next hours, fetched over Tor",
+        "Icon": "org.veil.mesocyclone",
+        "Id": "org.veil.mesocyclone.widget",
+        "License": "GPL-3.0-or-later",
+        "Name": "Mesocyclone Weather",
+        "Version": "1.0",
+        "FormFactors": ["desktop", "tablet", "panel"]
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

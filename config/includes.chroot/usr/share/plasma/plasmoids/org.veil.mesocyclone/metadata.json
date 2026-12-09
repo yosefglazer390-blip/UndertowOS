@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "Environment and Weather",
+        "Description": "Mesocyclone: the weather, fetched over Tor. Forecast, hourly, 7 days and alerts.",
+        "Icon": "org.veil.mesocyclone",
+        "Id": "org.veil.mesocyclone",
+        "License": "GPL-3.0-or-later",
+        "Name": "Mesocyclone",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

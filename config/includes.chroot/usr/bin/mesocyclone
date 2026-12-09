@@ -1,0 +1,444 @@
+#!/usr/bin/python3
+"""mesocyclone: Undertow's weather. Named after the rotating updraft at the heart of a
+supercell storm.
+
+Every request goes through Tor, so weather services never learn where you are from your
+connection; and there's no "find my location": you type the places you want. Forecasts come
+from Open-Meteo (no account, no key); in the United States, severe-weather alerts come from
+the National Weather Service.
+
+  mesocyclone weather [--refresh]   the forecast for your chosen place, as JSON
+                                    (kept for 30 minutes; --refresh fetches a new one)
+  mesocyclone search NAME           find places by name (JSON)
+  mesocyclone places                your saved places and settings (JSON)
+  mesocyclone place-add JSON        save a place from `search` and make it current
+  mesocyclone place-use N           make saved place N current
+  mesocyclone place-remove N        forget saved place N
+  mesocyclone units f|c             °F / mph / inches, or °C / km/h / mm
+  mesocyclone status                how it reaches Tor right now (JSON)
+
+How it reaches Tor, in order: the Private Session's Tor; Shoreline's own Tor, if it's
+running; otherwise a small Tor of its own, which stops by itself 20 minutes after the last
+request.
+"""
+import json, os, socket, ssl, struct, subprocess, sys, time, urllib.parse
+
+UID = os.getuid()
+RUN = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/mesocyclone-{UID}", "mesocyclone")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "mesocyclone")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "mesocyclone")
+PREFS = os.path.join(CONF, "prefs.json")
+WEATHER = os.path.join(CACHE, "weather.json")
+OWN_SOCK = os.path.join(RUN, "socks.sock")
+PROGRESS = os.path.join(RUN, "tor-progress")
+HEARTBEAT = os.path.join(RUN, "heartbeat")
+SHORELINE_SOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/shoreline-{UID}", "shoreline", "socks.sock")
+FRESH = 30 * 60
+IDLE = 20 * 60
+UA = "Mesocyclone/1.0 (Undertow; weather over Tor)"
+
+WMO = {
+    0: "Clear", 1: "Mostly clear", 2: "Partly cloudy", 3: "Overcast",
+    45: "Fog", 48: "Freezing fog",
+    51: "Light drizzle", 53: "Drizzle", 55: "Heavy drizzle", 56: "Freezing drizzle", 57: "Freezing drizzle",
+    61: "Light rain", 63: "Rain", 65: "Heavy rain", 66: "Freezing rain", 67: "Freezing rain",
+    71: "Light snow", 73: "Snow", 75: "Heavy snow", 77: "Snow grains",
+    80: "Light showers", 81: "Showers", 82: "Violent showers", 85: "Snow showers", 86: "Heavy snow showers",
+    95: "Thunderstorm", 96: "Thunderstorm with hail", 99: "Severe thunderstorm with hail",
+}
+
+
+def out(obj, code=0):
+    print(json.dumps(obj, ensure_ascii=False))
+    sys.exit(code)
+
+
+def load(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def save(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        json.dump(obj, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def prefs():
+    p = load(PREFS, {})
+    if "units" not in p:
+        loc = os.environ.get("LC_MEASUREMENT") or os.environ.get("LC_ALL") or os.environ.get("LANG") or ""
+        p["units"] = "f" if any(loc.startswith(x) for x in ("en_US", "en_LR", "my_MM")) else "c"
+    p.setdefault("places", [])
+    p.setdefault("current", 0)
+    return p
+
+
+# ---------------------------------------------------------------- Tor
+def socks_targets():
+    """Places a SOCKS proxy through Tor may be, best first: (label, family, address)."""
+    t = []
+    if os.path.exists("/run/veil/private-session"):
+        t.append(("Private Session", socket.AF_INET, ("127.0.0.1", 9050)))
+    if os.path.exists(SHORELINE_SOCK):
+        t.append(("Shoreline's Tor", socket.AF_UNIX, SHORELINE_SOCK))
+    if os.path.exists(OWN_SOCK):
+        t.append(("its own Tor", socket.AF_UNIX, OWN_SOCK))
+    return t
+
+
+def socks_connect(family, addr, host, port, timeout=40):
+    s = socket.socket(family, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    s.connect(addr)
+    s.sendall(b"\x05\x01\x00")
+    if s.recv(2) != b"\x05\x00":
+        s.close(); raise ConnectionError("Tor's proxy refused us")
+    h = host.encode("idna")
+    s.sendall(b"\x05\x01\x00\x03" + bytes([len(h)]) + h + struct.pack(">H", port))
+    rep = s.recv(4)
+    if len(rep) < 4 or rep[1] != 0:
+        s.close()
+        raise ConnectionError({1: "Tor couldn't reach it", 4: "Tor couldn't find a route", 5: "connection refused",
+                               6: "Tor timed out"}.get(rep[1] if len(rep) > 1 else -1, "Tor couldn't connect"))
+    kind = rep[3]
+    need = {1: 4, 4: 16}.get(kind)
+    if need is None:
+        need = s.recv(1)[0]
+    s.recv(need + 2)
+    return s
+
+
+def probe(family, addr):
+    """Is there a working Tor proxy here (does it answer the SOCKS greeting)?"""
+    try:
+        s = socket.socket(family, socket.SOCK_STREAM)
+        s.settimeout(2)
+        s.connect(addr)
+        s.sendall(b"\x05\x01\x00")
+        ok = s.recv(2) == b"\x05\x00"
+        s.close()
+        return ok
+    except OSError:
+        return False
+
+
+def start_own_tor():
+    """Start the keeper (which runs our own Tor) unless it's already running."""
+    os.makedirs(RUN, mode=0o700, exist_ok=True)
+    touch(HEARTBEAT)
+    if subprocess.run(["pgrep", "-u", str(UID), "-f", "mesocyclone keeper"], capture_output=True).returncode == 0:
+        return
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "keeper"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def touch(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a"):
+        os.utime(path, None)
+
+
+def tor_route(wait=90):
+    """→ (label, family, addr) of a ready Tor, starting our own if needed; raises if none in `wait` s."""
+    deadline = time.time() + wait
+    started = False
+    while True:
+        for label, fam, addr in socks_targets():
+            if label == "its own Tor":
+                touch(HEARTBEAT)
+                if read_progress() < 100:
+                    continue
+            if probe(fam, addr):
+                return label, fam, addr
+        if not started and not os.path.exists("/run/veil/private-session"):
+            start_own_tor(); started = True
+        if time.time() > deadline:
+            raise ConnectionError("Couldn't connect to Tor yet. If your network blocks Tor, choose bridges in the privacy shield.")
+        time.sleep(1)
+
+
+def read_progress():
+    try:
+        return int(open(PROGRESS).read().strip() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def keeper():
+    """Run our own small Tor; stop it after IDLE seconds without a request."""
+    os.makedirs(RUN, mode=0o700, exist_ok=True)
+    data = os.path.join(CACHE, "tor")
+    os.makedirs(data, mode=0o700, exist_ok=True)
+    torrc = os.path.join(RUN, "torrc")
+    with open(torrc, "w") as f:
+        f.write(f"""# written by Mesocyclone
+DataDirectory {data}
+SocksPort unix:{OWN_SOCK}
+Log notice stdout
+AvoidDiskWrites 1
+__OwningControllerProcess {os.getpid()}
+""")
+    bridges = "/etc/veil/torrc-bridges"
+    if os.path.exists(bridges):
+        with open(torrc, "a") as f:
+            f.write(f"%include {bridges}\n")
+    with open(PROGRESS, "w") as f:
+        f.write("0")
+    try:
+        proc = subprocess.Popen(["tor", "-f", torrc], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    except FileNotFoundError:
+        return
+    import threading
+
+    def read():
+        for line in proc.stdout:
+            if "Bootstrapped" in line:
+                try:
+                    pct = int(line.split("Bootstrapped", 1)[1].split("%")[0])
+                    with open(PROGRESS, "w") as f:
+                        f.write(str(pct))
+                except (ValueError, OSError):
+                    pass
+    threading.Thread(target=read, daemon=True).start()
+    while proc.poll() is None:
+        time.sleep(15)
+        try:
+            idle = time.time() - os.path.getmtime(HEARTBEAT)
+        except OSError:
+            idle = IDLE + 1
+        if idle > IDLE:
+            proc.terminate()
+            break
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    for p in (PROGRESS, OWN_SOCK):
+        try: os.remove(p)
+        except OSError: pass
+
+
+# ---------------------------------------------------------------- HTTPS over Tor
+def get(url, route, headers=None, timeout=45):
+    u = urllib.parse.urlsplit(url)
+    host, port = u.hostname, u.port or 443
+    _, fam, addr = route
+    raw = socks_connect(fam, addr, host, port, timeout)
+    ctx = ssl.create_default_context()
+    s = ctx.wrap_socket(raw, server_hostname=host)
+    path = u.path + ("?" + u.query if u.query else "")
+    hdr = {"Host": host, "User-Agent": UA, "Accept": "application/json", "Accept-Encoding": "identity", "Connection": "close"}
+    hdr.update(headers or {})
+    s.sendall((f"GET {path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in hdr.items()) + "\r\n").encode())
+    buf = b""
+    while True:
+        try:
+            chunk = s.recv(65536)
+        except (ssl.SSLError, OSError):
+            if buf:            # the server hung up without saying goodbye: we have the reply
+                break
+            raise
+        if not chunk:
+            break
+        buf += chunk
+        if len(buf) > 8_000_000:
+            break
+    s.close()
+    head, _, body = buf.partition(b"\r\n\r\n")
+    lines = head.decode("latin-1").split("\r\n")
+    status = int(lines[0].split()[1]) if lines and len(lines[0].split()) > 1 else 0
+    fields = {l.split(":", 1)[0].strip().lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
+    if fields.get("transfer-encoding", "").lower() == "chunked":
+        body = dechunk(body)
+    if status != 200:
+        raise ConnectionError(f"{host} answered {status}")
+    return json.loads(body.decode("utf-8"))
+
+
+def dechunk(b):
+    out_, i = b"", 0
+    while i < len(b):
+        j = b.find(b"\r\n", i)
+        if j < 0:
+            break
+        size = int(b[i:j].split(b";")[0] or b"0", 16)
+        if size == 0:
+            break
+        out_ += b[j + 2:j + 2 + size]
+        i = j + 2 + size + 2
+    return out_
+
+
+# ---------------------------------------------------------------- weather
+def search(name, route):
+    q = urllib.parse.urlencode({"name": name, "count": 8, "language": "en", "format": "json"})
+    data = get("https://geocoding-api.open-meteo.com/v1/search?" + q, route)
+    res = []
+    for r in data.get("results", []) or []:
+        res.append({"name": r.get("name", ""), "admin": r.get("admin1", "") or "", "country": r.get("country", "") or "",
+                    "cc": (r.get("country_code") or "").upper(), "lat": r.get("latitude"), "lon": r.get("longitude")})
+    return res
+
+
+def forecast(place, units, route):
+    f = units == "f"
+    q = urllib.parse.urlencode({
+        "latitude": place["lat"], "longitude": place["lon"], "timezone": "auto", "forecast_days": 7,
+        "current": "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,"
+                   "cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,visibility,dew_point_2m",
+        "hourly": "temperature_2m,precipitation_probability,weather_code,is_day",
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,"
+                 "sunrise,sunset,uv_index_max,wind_speed_10m_max",
+        "temperature_unit": "fahrenheit" if f else "celsius",
+        "wind_speed_unit": "mph" if f else "kmh",
+        "precipitation_unit": "inch" if f else "mm",
+    })
+    d = get("https://api.open-meteo.com/v1/forecast?" + q, route)
+    c = d.get("current", {})
+    cur = {
+        "temp": c.get("temperature_2m"), "feels": c.get("apparent_temperature"), "humidity": c.get("relative_humidity_2m"),
+        "code": c.get("weather_code", 0), "isDay": bool(c.get("is_day", 1)), "precip": c.get("precipitation"),
+        "cloud": c.get("cloud_cover"), "pressure": c.get("pressure_msl"), "wind": c.get("wind_speed_10m"),
+        "windDir": c.get("wind_direction_10m"), "gusts": c.get("wind_gusts_10m"), "uv": c.get("uv_index"),
+        "visibility": c.get("visibility"), "dew": c.get("dew_point_2m"), "time": c.get("time", ""),
+    }
+    cur["cond"] = WMO.get(cur["code"], "—")
+    h = d.get("hourly", {})
+    times = h.get("time", [])
+    now_iso = cur["time"][:13] if cur["time"] else ""
+    start = next((i for i, t in enumerate(times) if t[:13] >= now_iso), 0)
+    hourly = []
+    for i in range(start, min(start + 24, len(times))):
+        hourly.append({"t": times[i], "temp": h["temperature_2m"][i], "pop": (h.get("precipitation_probability") or [None] * len(times))[i],
+                       "code": h["weather_code"][i], "isDay": bool(h.get("is_day", [1] * len(times))[i])})
+    dd = d.get("daily", {})
+    daily = []
+    for i, day in enumerate(dd.get("time", [])):
+        daily.append({"date": day, "code": dd["weather_code"][i], "hi": dd["temperature_2m_max"][i], "lo": dd["temperature_2m_min"][i],
+                      "pop": (dd.get("precipitation_probability_max") or [None] * 7)[i], "rain": (dd.get("precipitation_sum") or [None] * 7)[i],
+                      "sunrise": dd["sunrise"][i], "sunset": dd["sunset"][i], "uv": (dd.get("uv_index_max") or [None] * 7)[i],
+                      "wind": (dd.get("wind_speed_10m_max") or [None] * 7)[i], "cond": WMO.get(dd["weather_code"][i], "—")})
+    return cur, hourly, daily, d.get("timezone", "")
+
+
+def alerts(place, route):
+    """Active National Weather Service alerts (United States only)."""
+    if place.get("cc") != "US":
+        return []
+    try:
+        d = get(f"https://api.weather.gov/alerts/active?point={place['lat']:.4f},{place['lon']:.4f}", route,
+                headers={"Accept": "application/geo+json"})
+    except (OSError, ValueError, ConnectionError):
+        return []
+    res = []
+    for feat in d.get("features", [])[:6]:
+        p = feat.get("properties", {})
+        res.append({"event": p.get("event", ""), "headline": p.get("headline", ""), "severity": p.get("severity", ""),
+                    "ends": p.get("ends") or p.get("expires") or "", "desc": (p.get("description") or "")[:1500],
+                    "instruction": (p.get("instruction") or "")[:800]})
+    return res
+
+
+def weather(refresh):
+    p = prefs()
+    if not p["places"]:
+        out({"ok": False, "needPlace": True, "error": "Choose a place to see its weather."})
+    i = max(0, min(len(p["places"]) - 1, int(p.get("current", 0))))
+    place = p["places"][i]
+    cached = load(WEATHER, {})
+    same = cached.get("place", {}).get("lat") == place["lat"] and cached.get("place", {}).get("lon") == place["lon"] \
+        and cached.get("unitsKey") == p["units"]
+    if same and not refresh and time.time() - cached.get("updated", 0) < FRESH:
+        cached["fromCache"] = True
+        out(cached)
+    try:
+        route = tor_route()
+        cur, hourly, daily, tz = forecast(place, p["units"], route)
+        al = alerts(place, route)
+    except (OSError, ValueError, ConnectionError, KeyError) as e:
+        msg = str(e) or "Couldn't get the weather."
+        if same and cached:
+            cached.update({"stale": True, "error": msg, "fromCache": True})
+            out(cached)
+        out({"ok": False, "error": msg})
+    f = p["units"] == "f"
+    data = {"ok": True, "place": place, "unitsKey": p["units"],
+            "units": {"temp": "°F" if f else "°C", "wind": "mph" if f else "km/h", "rain": "in" if f else "mm"},
+            "updated": int(time.time()), "via": route[0], "timezone": tz,
+            "current": cur, "hourly": hourly, "daily": daily, "alerts": al,
+            "source": "Open-Meteo" + (" · National Weather Service" if place.get("cc") == "US" else "")}
+    save(WEATHER, data)
+    out(data)
+
+
+def status():
+    for label, fam, addr in socks_targets():
+        if label == "its own Tor" and read_progress() < 100:
+            out({"tor": "starting", "progress": read_progress(), "via": label})
+        if probe(fam, addr):
+            out({"tor": "ready", "progress": 100, "via": label})
+    starting = subprocess.run(["pgrep", "-u", str(UID), "-f", "mesocyclone keeper"], capture_output=True).returncode == 0
+    out({"tor": "starting" if starting else "off", "progress": read_progress(), "via": "its own Tor" if starting else ""})
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "weather"
+    if cmd == "keeper":
+        keeper(); return
+    if cmd == "weather":
+        weather("--refresh" in argv)
+    if cmd == "status":
+        status()
+    p = prefs()
+    if cmd == "places":
+        out({"ok": True, "places": p["places"], "current": p["current"], "units": p["units"]})
+    if cmd == "units" and len(argv) > 2 and argv[2] in ("f", "c"):
+        p["units"] = argv[2]; save(PREFS, p)
+        out({"ok": True, "units": p["units"]})
+    if cmd == "search" and len(argv) > 2:
+        name = " ".join(argv[2:]).strip()[:80]
+        if not name:
+            out({"ok": False, "error": "Type a place name."})
+        try:
+            route = tor_route()
+            out({"ok": True, "results": search(name, route), "via": route[0]})
+        except (OSError, ValueError, ConnectionError) as e:
+            out({"ok": False, "error": str(e) or "Couldn't search."})
+    if cmd == "place-add" and len(argv) > 2:
+        try:
+            pl = json.loads(argv[2])
+            place = {"name": str(pl["name"])[:80], "admin": str(pl.get("admin", ""))[:80], "country": str(pl.get("country", ""))[:60],
+                     "cc": str(pl.get("cc", ""))[:2].upper(), "lat": round(float(pl["lat"]), 4), "lon": round(float(pl["lon"]), 4)}
+        except (ValueError, KeyError, TypeError):
+            out({"ok": False, "error": "That place didn't make sense."}, 2)
+        for i, x in enumerate(p["places"]):
+            if x["lat"] == place["lat"] and x["lon"] == place["lon"]:
+                p["current"] = i; save(PREFS, p)
+                out({"ok": True, "current": i})
+        p["places"] = (p["places"] + [place])[-12:]
+        p["current"] = len(p["places"]) - 1
+        save(PREFS, p)
+        out({"ok": True, "current": p["current"]})
+    if cmd in ("place-use", "place-remove") and len(argv) > 2 and argv[2].isdigit():
+        i = int(argv[2])
+        if i >= len(p["places"]):
+            out({"ok": False, "error": "No such place."}, 2)
+        if cmd == "place-use":
+            p["current"] = i
+        else:
+            p["places"].pop(i)
+            p["current"] = max(0, min(p["current"] - (1 if p["current"] >= i else 0), len(p["places"]) - 1))
+        save(PREFS, p)
+        out({"ok": True, "current": p["current"]})
+    print(__doc__)
+    sys.exit(2)
+
+
+if __name__ == "__main__":
+    main(sys.argv)

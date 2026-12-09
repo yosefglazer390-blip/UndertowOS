@@ -205,10 +205,10 @@ PlasmoidItem {
                 case 7: if (typeof d === "number") root.volume = d; break
                 case 8: root.kbps = d ? Math.round(d / 1000) : 0; break
                 case 9: root.idle = d === true; break
+                case 10: if (typeof d === "number" && d >= 0 && d < root.queue.length) root.qIndex = d; break
                 }
             })
-            // Auto-advance when a song finishes
-            if (root.idle && root.wasPlaying && !root.userStopped && !root.radioMode) root.next()
+            // (the engine moves on to the next song by itself, even with this window closed)
             root.wasPlaying = !root.idle
         })
     }
@@ -227,7 +227,8 @@ PlasmoidItem {
         root.wasPlaying = false
         var t = list[root.qIndex]
         root.mTitle = t.title; root.mArtist = t.artist; root.mAlbum = t.album
-        run("lagoon-engine play " + q(t.path))
+        // the whole list goes to the engine, which plays on by itself (for the mini players and media keys)
+        run("lagoon-engine play-list " + root.qIndex + " " + list.map(function (x) { return q(x.path) }).join(" "))
     }
     function playRadio(st) {
         root.radioMode = true; root.userStopped = false; root.liveTuned = false; root.tunedStation = { band: "WEB", khz: 0, name: st.name, url: st.url }
@@ -398,8 +399,8 @@ PlasmoidItem {
         setFreq(p.khz, true)
     }
 
-    function next() { if (queue.length) playQueue(queue, qIndex + 1) }
-    function prev() { if (pos > 4) mpv(["seek", 0, "absolute"]); else if (queue.length) playQueue(queue, qIndex - 1) }
+    function next() { run("lagoon-engine next") }
+    function prev() { run("lagoon-engine prev") }
     function toggle() {
         if (liveTuned && !idle) { mpv(["cycle", "mute"]); muted = !muted; return }
         if (idle) { playQueue(shown.length ? shown : tracks, 0); return }
@@ -1112,6 +1113,14 @@ PlasmoidItem {
                             font.pixelSize: Kirigami.Theme.smallFont.pixelSize; elide: Text.ElideMiddle; Layout.fillWidth: true }
                         PlasmaComponents.Label { text: root.idle ? "Stopped" : "Playing: " + root.mTitle; color: root.text2; font.pixelSize: Kirigami.Theme.smallFont.pixelSize
                             elide: Text.ElideRight; Layout.maximumWidth: 280 }
+                        PlasmaComponents.ToolButton {
+                            icon.name: "view-restore"
+                            text: "Mini player on desktop"
+                            display: PlasmaComponents.AbstractButton.TextBesideIcon
+                            font.pixelSize: Kirigami.Theme.smallFont.pixelSize
+                            onClicked: root.run("lagoon-engine desktop-mini")
+                            PlasmaComponents.ToolTip { text: "Put Lagoon's small player on your desktop. Music keeps playing there when you close this window." }
+                        }
                     }
                 }
             }
@@ -1122,148 +1131,24 @@ PlasmoidItem {
                 Layout.maximumWidth: 440
                 Layout.fillHeight: true
 
-                // The capsule: the "cool player" from the mockup
-                Item {
+                // The slim player bar (the capsule skin lives on the desktop now: Lagoon Mini Player)
+                LagoonMini {
                     id: cap
                     z: 2
-                    width: 432; height: 192
+                    width: 424; height: 112
                     anchors.top: parent.top; anchors.topMargin: 8
                     anchors.horizontalCenter: parent.horizontalCenter
-                    readonly property real k: width / 480   // mockup was drawn 480 wide
-
-                    // soft coloured glow behind the shell
-                    Canvas {
-                        x: -10 * cap.k; y: -6 * cap.k; width: parent.width + 20 * cap.k; height: parent.height + 16 * cap.k
-                        opacity: 0.55
-                        property color c: root.glow
-                        onCChanged: requestPaint()
-                        onPaint: {
-                            var g = getContext("2d"); g.reset()
-                            g.save(); g.translate(width / 2, height / 2); g.scale(1, height / width)
-                            var r = g.createRadialGradient(0, 0, 0, 0, 0, width / 2)
-                            var rgb = Math.round(c.r * 255) + "," + Math.round(c.g * 255) + "," + Math.round(c.b * 255)
-                            r.addColorStop(0, "rgba(" + rgb + ",0.55)"); r.addColorStop(0.7, "rgba(" + rgb + ",0.12)"); r.addColorStop(1, "rgba(" + rgb + ",0)")
-                            g.fillStyle = r; g.beginPath(); g.arc(0, 0, width / 2, 0, Math.PI * 2); g.fill(); g.restore()
-                        }
-                    }
-                    // graphite shell
-                    Rectangle {
-                        anchors.fill: parent; radius: height / 2
-                        border.width: 1; border.color: "#8cc8d4e1"
-                        gradient: Gradient {
-                            GradientStop { position: 0.00; color: "#7a8594" }
-                            GradientStop { position: 0.22; color: root.tone("#353f4b", "#0f1012") }
-                            GradientStop { position: 0.58; color: root.tone("#12171e", "#050607") }
-                            GradientStop { position: 0.88; color: root.tone("#1d252f", "#090a0b") }
-                            GradientStop { position: 1.00; color: root.tone("#44505e", "#131517") }
-                        }
-                        Rectangle { // top gloss
-                            x: 34 * cap.k; y: 5 * cap.k; width: parent.width - 68 * cap.k; height: 74 * cap.k; radius: height / 2
-                            gradient: Gradient { GradientStop { position: 0; color: "#61ffffff" } GradientStop { position: 1; color: "#0affffff" } }
-                        }
-                        Rectangle { // lower rim tint
-                            anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter
-                            width: parent.width * 0.7; height: 18 * cap.k; radius: height / 2; color: root.deep; opacity: 0.18
-                        }
-                    }
-                    // screen bezel
-                    Rectangle {
-                        x: 100 * cap.k; y: 18 * cap.k; width: 280 * cap.k; height: 164 * cap.k; radius: 62 * cap.k
-                        gradient: Gradient { GradientStop { position: 0; color: root.tone("#8cd2dce8", "#8cdbecf0") } GradientStop { position: 0.5; color: root.tone("#59384858", "#59101315") } GradientStop { position: 1; color: root.tone("#40d2dce8", "#40dbecf0") } }
-                    }
-                    // the screen (no dot-matrix grid)
-                    Rectangle {
-                        id: screen
-                        x: 112 * cap.k; y: 30 * cap.k; width: 256 * cap.k; height: 140 * cap.k; radius: 52 * cap.k
-                        clip: true
-                        gradient: Gradient {
-                            GradientStop { position: 0.0; color: Qt.darker(root.deep, 1.9) }
-                            GradientStop { position: 0.55; color: Qt.darker(root.deep, 4.2) }
-                            GradientStop { position: 1.0; color: root.tone("#010a1a", "#00171c") }
-                        }
-                        Rectangle { width: parent.width; height: 46 * cap.k
-                            gradient: Gradient { GradientStop { position: 0; color: "#29ffffff" } GradientStop { position: 1; color: "#00ffffff" } } }
-                        Column {
-                            x: 30 * cap.k; y: 16 * cap.k; width: parent.width - 60 * cap.k; spacing: 3 * cap.k
-                            Row {
-                                spacing: 8 * cap.k; height: 30 * cap.k
-                                Text { id: clock; anchors.bottom: parent.bottom
-                                    text: (root.playing ? "▶ " : (root.idle ? "■ " : "❚❚ ")) + root.fmt(root.pos)
-                                    color: root.glow; font.family: "Noto Sans Mono"; font.pixelSize: 24 * cap.k
-                                    style: Text.Raised; styleColor: Qt.rgba(root.glow.r, root.glow.g, root.glow.b, 0.35) }
-                                Row { // little spectrum, decorative
-                                    anchors.bottom: parent.bottom; spacing: 2 * cap.k
-                                    Repeater {
-                                        model: 14
-                                        delegate: Rectangle {
-                                            required property int index
-                                            anchors.bottom: parent.bottom
-                                            width: 5 * cap.k; height: (root.playing ? root.bars[index] : 4) * cap.k
-                                            color: root.glow; opacity: 0.85
-                                            Behavior on height { NumberAnimation { duration: 110 } }
-                                        }
-                                    }
-                                }
-                            }
-                            Text { text: root.formatLine; color: root.glow; opacity: 0.75
-                                font.family: "Noto Sans Mono"; font.pixelSize: 12 * cap.k; font.letterSpacing: 1 }
-                            Item { // scrolling title
-                                width: 196 * cap.k; height: 24 * cap.k; clip: true
-                                Row {
-                                    id: marquee
-                                    property string t: root.idle ? "LAGOON PLAYER   ✦   DOUBLE-CLICK A SONG" : (root.mTitle + (root.mArtist ? " - " + root.mArtist : "")).toUpperCase()
-                                    spacing: 0
-                                    Text { id: mq1; text: marquee.t + "   ✦   "; color: root.glow; font.family: "Noto Sans Mono"; font.pixelSize: 18 * cap.k }
-                                    Text { text: mq1.text; color: root.glow; font.family: "Noto Sans Mono"; font.pixelSize: 18 * cap.k }
-                                    NumberAnimation on x {
-                                        from: 0; to: -mq1.implicitWidth; duration: Math.max(4000, mq1.implicitWidth * 40)
-                                        loops: Animation.Infinite; running: true
-                                    }
-                                }
-                            }
-                            Row { // volume pips (click to set)
-                                spacing: 3 * cap.k
-                                Repeater {
-                                    model: 10
-                                    delegate: Rectangle {
-                                        required property int index
-                                        width: 7 * cap.k; height: 7 * cap.k; color: root.glow
-                                        opacity: index < Math.round(root.volume / 10) ? 1 : 0.2
-                                        MouseArea { anchors.fill: parent; anchors.margins: -2; cursorShape: Qt.PointingHandCursor
-                                            onClicked: root.setVolume((parent.index + 1) * 10) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // seek bar under the screen
-                    Item {
-                        x: 160 * cap.k; y: 184 * cap.k; width: 160 * cap.k; height: 14 * cap.k
-                        Rectangle {
-                            anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 6 * cap.k; radius: height / 2; color: "#99000000"
-                            Rectangle { height: parent.height; radius: parent.radius; color: root.glow
-                                width: parent.width * (root.dur > 0 ? Math.min(1, root.pos / root.dur) : 0) }
-                        }
-                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: (m) => root.seekTo(m.x / width) }
-                    }
-                    // buttons, placed like the mockup
-                    RoundBtn { x: 40 * cap.k; y: 30 * cap.k; width: 42 * cap.k; height: width; kind: "prev"; tip: "Previous (←)"; onClicked: root.prev() }
-                    RoundBtn { x: 22 * cap.k; y: 80 * cap.k; width: 56 * cap.k; height: width; kind: root.playing ? "pause" : "play"; hot: true
-                               tip: "Play / pause (Space)"; onClicked: root.toggle() }
-                    RoundBtn { x: 40 * cap.k; y: 144 * cap.k; width: 42 * cap.k; height: width; kind: "next"; tip: "Next (→)"; onClicked: root.next() }
-                    RoundBtn { x: cap.width - 80 * cap.k; y: 52 * cap.k; width: 44 * cap.k; height: width; kind: "plus"; tip: "Volume up (↑)"; onClicked: root.setVolume(root.volume + 10) }
-                    RoundBtn { x: cap.width - 80 * cap.k; y: 110 * cap.k; width: 44 * cap.k; height: width; kind: "minus"; tip: "Volume down (↓)"; onClicked: root.setVolume(root.volume - 10) }
-                    Rectangle { // status LED
-                        x: cap.width - 60 * cap.k; y: 168 * cap.k; width: 8 * cap.k; height: width; radius: width / 2
-                        color: root.playing ? "#5cffb0" : root.tone("#2a4c78", "#227588")
-                        border.width: root.playing ? 2 : 0; border.color: "#405cffb0"
-                    }
+                    heartbeat: false
+                    followPrefsTheme: false
+                    themeIndex: root.themeIndex
+                    toggleAction: function () { root.toggle() }
+                    nextAction: function () { root.next() }
+                    prevAction: function () { root.prev() }
                 }
 
-                // Equaliser / Colour themes drawer, tucked under the capsule
+                // Equaliser / Colour themes drawer, under the player bar
                 Glass {
-                    anchors.top: cap.bottom; anchors.topMargin: -16
+                    anchors.top: cap.bottom; anchors.topMargin: 12
                     anchors.left: parent.left; anchors.right: parent.right
                     anchors.leftMargin: 24; anchors.rightMargin: 24
                     anchors.bottom: parent.bottom

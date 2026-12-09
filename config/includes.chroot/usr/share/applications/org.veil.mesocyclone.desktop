@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Mesocyclone
+GenericName=Weather
+Comment=The weather, fetched over Tor: now, hourly, 7 days and severe-weather alerts
+Exec=mesocyclone-app
+Icon=org.veil.mesocyclone
+Terminal=false
+Categories=Utility;
+Keywords=weather;forecast;temperature;rain;storm;alerts;
