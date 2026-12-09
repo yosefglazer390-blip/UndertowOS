@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Music
+Name=Lagoon Player
 Exec=lagoon-player
 Icon=multimedia-audio-player
 Terminal=false

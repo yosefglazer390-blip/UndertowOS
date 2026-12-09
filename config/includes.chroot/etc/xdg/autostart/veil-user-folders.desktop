@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Undertow folders
+Comment=Make sure your Music, Pictures, Documents, Videos and Downloads folders exist
+Exec=/usr/lib/veil/user-folders
+NoDisplay=true
+X-KDE-autostart-phase=1
+OnlyShowIn=KDE;

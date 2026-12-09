@@ -172,6 +172,35 @@ Item {
     readonly property var lensPts: [[195, 510], [228, 400], [318, 302], [470, 252], [650, 236], [758, 252], [798, 330],
                                     [806, 450], [790, 538], [700, 576], [470, 582], [262, 572]]
 
+    // drop songs on the player: they're added to your Music folder and start playing
+    property string dropNote: ""
+    Timer { id: dropNoteTimer; interval: 4000; onTriggered: root.dropNote = "" }
+    DropArea {
+        id: songDrop
+        anchors.fill: parent
+        z: 50
+        keys: ["text/uri-list"]
+        onDropped: (d) => {
+            if (!d.hasUrls) return
+            var paths = []
+            for (var i = 0; i < d.urls.length; i++) { var u = String(d.urls[i]); if (u.indexOf("file://") === 0) paths.push(decodeURIComponent(u.slice(7))) }
+            if (!paths.length) return
+            d.acceptProposedAction()
+            root.dropNote = "Adding…"
+            root.run("lagoon-engine import --play " + paths.map(root.q).join(" "), function (out) {
+                var a = parseInt((out.match(/added=(\d+)/) || [0, 0])[1]), h = parseInt((out.match(/had=(\d+)/) || [0, 0])[1])
+                root.dropNote = a ? "Added " + a + " to Music" : h ? "Already in Music" : "No songs there"
+                dropNoteTimer.restart(); refresh.restart()
+            })
+        }
+        Rectangle {   // a glow round the screen while something is dragged over
+            visible: songDrop.containsDrag
+            x: root.px(200); y: root.py(240); width: root.pz(600); height: root.pz(340); radius: root.pz(120)
+            color: Qt.rgba(0.22, 0.89, 0.84, 0.12); border.width: 3; border.color: root.aqua
+            Text { anchors.centerIn: parent; text: "Drop to add & play"; color: root.lcd; font.family: "Noto Sans Mono"; font.pixelSize: root.pz(34); font.weight: Font.DemiBold }
+        }
+    }
+
     // scroll anywhere: volume
     WheelHandler {
         enabled: !root.collapsed
@@ -442,7 +471,7 @@ Item {
         Text { x: root.px(466); y: root.py(462); text: "REMAIN"; color: root.lcdDim; font.family: "Noto Sans Mono"; font.pixelSize: root.pz(17) }
         Text { x: root.px(466); y: root.py(488); text: root.dur > 0 ? root.clock(Math.max(0, root.dur - root.pos)) : "--:--"
                color: root.lcd; font.family: "Noto Sans Mono"; font.pixelSize: root.pz(30) }
-        Text { x: root.px(288); y: root.py(540); text: root.formatText; color: root.lcdDim; font.family: "Noto Sans Mono"; font.pixelSize: root.pz(17) }
+        Text { x: root.px(288); y: root.py(540); text: root.dropNote || root.formatText; color: root.dropNote ? root.lcd : root.lcdDim; font.family: "Noto Sans Mono"; font.pixelSize: root.pz(17) }
 
         // double-click the screen: open Lagoon Player
         MouseArea {

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Undertow, once per account at login: make sure the everyday folders exist (Music,
+# Pictures, Documents, Videos, Downloads), and put the Music folder on the desktop so you
+# can drag songs straight into it. New accounts already have these; this is for older ones.
+FLAG="${XDG_CONFIG_HOME:-$HOME/.config}/veil/user-folders-done"
+[ -e "$FLAG" ] && exit 0
+command -v xdg-user-dirs-update >/dev/null 2>&1 && xdg-user-dirs-update
+for d in Music Pictures Documents Videos Downloads; do mkdir -p "$HOME/$d"; done
+DESK=$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")
+MUSIC=$(xdg-user-dir MUSIC 2>/dev/null || echo "$HOME/Music")
+mkdir -p "$DESK"
+[ -e "$DESK/Music" ] || [ -L "$DESK/Music" ] || ln -s "$MUSIC" "$DESK/Music"
+mkdir -p "$(dirname "$FLAG")"; touch "$FLAG"

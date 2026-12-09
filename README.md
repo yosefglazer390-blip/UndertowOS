@@ -2,8 +2,14 @@
 
 A friendly everyday desktop with privacy underneath. Built on **Debian 13 "trixie"** with **KDE Plasma 6**, themed in **Undertow Graphite**: smoked graphite glass, glossy icon tiles and blue light streaks on slate.
 
-This is **Undertow 1.0.26** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, seven wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
+This is **Undertow 1.0.27** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, 18 wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
 
+
+## Undertow 1.0.27
+
+- **Your Music, Pictures, Documents, Videos and Downloads folders** now exist from the start (they were missing, so Lagoon Player's library looked empty with no hint why).
+- **Lagoon Player** says so when your library is empty, with buttons to open the Music folder, choose another folder, or look again.
+- **Drag and drop your music in:** drop songs or whole album folders onto Lagoon Player's window and they're copied into your Music folder (album folders stay together, nothing is added twice, your originals stay put). Drop them on the desktop player and they're added and start playing. There's also a **Music** folder on the desktop to drop files straight into. (The desktop's Lagoon launcher is now called "Lagoon Player".) `lagoon-engine import` does the same from a terminal.
 
 ## Undertow 1.0.26
 

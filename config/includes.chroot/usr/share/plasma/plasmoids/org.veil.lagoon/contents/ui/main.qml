@@ -421,6 +421,26 @@ PlasmoidItem {
     function choosePreset(name) { preset = name; gains = presets[name].slice(); applyEq() }
     function setTheme(i) { themeIndex = i; run("lagoon-engine set-pref theme " + i) }
     function setMini(m) { mini = m; run("lagoon-engine set-pref mode " + (m ? "mini" : "library")) }
+    // songs dropped on the window: copied into the Music folder, then the library looks again
+    property string toast: ""
+    Timer { id: toastTimer; interval: 4500; onTriggered: root.toast = "" }
+    function importSongs(urls) {
+        var paths = []
+        for (var i = 0; i < urls.length; i++) {
+            var u = String(urls[i])
+            if (u.indexOf("file://") === 0) paths.push(decodeURIComponent(u.slice(7)))
+        }
+        if (!paths.length) return
+        toast = "Adding to your Music folder…"; toastTimer.stop()
+        run("lagoon-engine import " + paths.map(q).join(" "), function (out) {
+            var a = (out.match(/added=(\d+)/) || [0, 0])[1], h = (out.match(/had=(\d+)/) || [0, 0])[1]
+            a = parseInt(a); h = parseInt(h)
+            root.toast = a ? "Added " + a + " song" + (a === 1 ? "" : "s") + " to your Music folder" + (h ? " (" + h + " already there)" : "")
+                       : (h ? (h === 1 ? "That song is" : "Those songs are") + " already in your Music folder" : "No songs in what you dropped (MP3, FLAC, Ogg, M4A, WAV, Opus…)")
+            toastTimer.restart()
+            root.loadLibrary()
+        })
+    }
     function setFolder(p) { folder = p; run("lagoon-engine set-pref folder " + q(p)); loadLibrary(); tab = 1 }
 
     Timer { id: volSave; interval: 600; onTriggered: root.run("lagoon-engine set-pref volume " + Math.round(root.volume)) }
@@ -589,6 +609,38 @@ PlasmoidItem {
         Keys.onUpPressed: root.setVolume(root.volume + 5)
         Keys.onDownPressed: root.setVolume(root.volume - 5)
 
+        // drop songs or folders anywhere on the window
+        DropArea {
+            id: drop
+            anchors.fill: parent
+            z: 100
+            keys: ["text/uri-list"]
+            onDropped: (d) => { if (d.hasUrls) { root.importSongs(d.urls); d.acceptProposedAction() } }
+            Rectangle {
+                anchors.fill: parent; anchors.margins: 10
+                visible: drop.containsDrag
+                radius: 18
+                color: Qt.rgba(0.02, 0.06, 0.1, 0.72)
+                border.width: 3; border.color: root.glow
+                ColumnLayout {
+                    anchors.centerIn: parent; spacing: 10
+                    Kirigami.Icon { source: "folder-music"; Layout.preferredWidth: 96; Layout.preferredHeight: 96; Layout.alignment: Qt.AlignHCenter }
+                    PlasmaComponents.Label { text: "Drop to add to your Music folder"; color: "white"; font.pixelSize: 24; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignHCenter }
+                    PlasmaComponents.Label { text: "Songs and whole album folders are copied in. Your originals stay where they are."; color: root.text2; Layout.alignment: Qt.AlignHCenter }
+                }
+            }
+        }
+        // the little message after a drop
+        Rectangle {
+            z: 101
+            visible: root.toast.length > 0
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom; anchors.bottomMargin: 24
+            width: toastLabel.implicitWidth + 36; height: 40; radius: 20
+            color: Qt.rgba(0.04, 0.08, 0.12, 0.92); border.width: 1; border.color: root.glow
+            PlasmaComponents.Label { id: toastLabel; anchors.centerIn: parent; text: root.toast; color: "white" }
+        }
+
         Rectangle {
             anchors.fill: parent
             gradient: Gradient {
@@ -732,8 +784,34 @@ PlasmoidItem {
                                     }
                                 }
 
+                                // nothing in the library yet: say where songs go
+                                ColumnLayout {
+                                    visible: root.tracks.length === 0
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: 30
+                                    spacing: 10
+                                    Kirigami.Icon { source: "folder-music"; Layout.preferredWidth: 64; Layout.preferredHeight: 64; Layout.alignment: Qt.AlignHCenter }
+                                    PlasmaComponents.Label {
+                                        text: root.folder ? "No songs found in " + root.folder : "Your Music folder is empty"
+                                        color: root.text1; font.pixelSize: 18; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignHCenter
+                                    }
+                                    PlasmaComponents.Label {
+                                        text: "Drag songs or album folders onto this window and they're added to your Music folder. (MP3, FLAC, Ogg, M4A, WAV, Opus and more.) Or choose another folder."
+                                        color: root.text2; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
+                                        Layout.fillWidth: true; Layout.maximumWidth: 460; Layout.alignment: Qt.AlignHCenter
+                                    }
+                                    RowLayout {
+                                        Layout.alignment: Qt.AlignHCenter; spacing: 8
+                                        PlasmaComponents.Button { text: "Open Music folder"; icon.name: "folder-music"
+                                            onClicked: root.run("sh -c 'mkdir -p \"$HOME/Music\" && xdg-open \"$HOME/Music\"'") }
+                                        PlasmaComponents.Button { text: "Choose folder…"; onClicked: folderDialog.open() }
+                                        PlasmaComponents.Button { text: "Look again"; icon.name: "view-refresh"; onClicked: root.loadLibrary() }
+                                    }
+                                }
+
                                 ListView {
                                     id: table
+                                    visible: root.tracks.length > 0
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     clip: true

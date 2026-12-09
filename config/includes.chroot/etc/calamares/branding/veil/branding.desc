@@ -13,10 +13,10 @@ navigation: widget
 strings:
     productName:         Undertow
     shortProductName:    Undertow
-    version:             1.0.26
-    shortVersion:        1.0.26
-    versionedName:       Undertow 1.0.26
-    shortVersionedName:  Undertow 1.0.26
+    version:             1.0.27
+    shortVersion:        1.0.27
+    versionedName:       Undertow 1.0.27
+    shortVersionedName:  Undertow 1.0.27
     bootloaderEntryName: Undertow
     productUrl:          https://github.com/yosefglazer390-blip/UndertowOS
     supportUrl:          https://github.com/yosefglazer390-blip/UndertowOS/issues

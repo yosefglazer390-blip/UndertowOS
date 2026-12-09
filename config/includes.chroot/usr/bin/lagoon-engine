@@ -21,6 +21,8 @@
 #   lagoon-engine eq on G1 ... G10      set the 10-band equaliser (dB, -12..12)
 #   lagoon-engine eq off
 #   lagoon-engine eq-test               check the equaliser and print what mpv says
+#   lagoon-engine import [--play] PATH...  copy songs (and folders of songs) into your
+#                                       Music folder; --play then plays them
 #   lagoon-engine scan DIR              path<TAB>title<TAB>artist<TAB>album<TAB>seconds<TAB>kbps
 #   lagoon-engine art FILE              print a path to the album art (embedded or folder.jpg)
 #   lagoon-engine prefs | set-pref KEY VALUE
@@ -120,6 +122,8 @@ status() {
 
 scan() {
   dir="${1:-$HOME/Music}"
+  # the Music folder is where your library lives: make sure it's there
+  [ "$dir" = "$HOME/Music" ] && mkdir -p "$dir"
   [ -d "$dir" ] || return 0
   index="$CACHE/tags.tsv"; touch "$index"
   find "$dir" -maxdepth 5 -type f \( -iname '*.mp3' -o -iname '*.ogg' -o -iname '*.oga' -o -iname '*.opus' \
@@ -196,6 +200,38 @@ toggle() {
   else
     send '{"command":["cycle","pause"]}' >/dev/null
   fi
+}
+
+AUDIO='mp3|ogg|oga|opus|flac|m4a|aac|wav|wma|aiff|aif|ape|mka'
+
+import_songs() { # [--play] PATH...: copy songs into the music folder; print "N added, M already there"
+  play=no; [ "$1" = --play ] && { play=yes; shift; }
+  dest=$(pref folder "$HOME/Music"); [ -n "$dest" ] || dest="$HOME/Music"
+  mkdir -p "$dest"
+  added=0; had=0; list=$(mktemp)
+  for src in "$@"; do
+    src="${src#file://}"
+    [ -e "$src" ] || continue
+    if [ -d "$src" ]; then
+      base=$(basename "$src")
+      find "$src" -type f 2>/dev/null | grep -iE "\.($AUDIO)\$" | while IFS= read -r f; do
+        rel="${f#"$src"/}"; out="$dest/$base/$rel"
+        mkdir -p "$(dirname "$out")"
+        if [ -e "$out" ]; then echo "had $out"; else cp -p "$f" "$out" && echo "add $out"; fi
+      done >> "$list"
+    elif printf '%s\n' "$src" | grep -qiE "\.($AUDIO)\$"; then
+      out="$dest/$(basename "$src")"
+      case "$(readlink -f "$src")" in "$(readlink -f "$dest")"/*) echo "had $(readlink -f "$src")" >> "$list"; continue ;; esac
+      if [ -e "$out" ]; then echo "had $out" >> "$list"; else cp -p "$src" "$out" && echo "add $out" >> "$list"; fi
+    fi
+  done
+  added=$(grep -c '^add ' "$list" || true); had=$(grep -c '^had ' "$list" || true)
+  echo "added=$added had=$had"
+  if [ "$play" = yes ]; then
+    set --; while IFS= read -r l; do set -- "$@" "${l#??? }"; done < "$list"
+    [ $# -gt 0 ] && play_list 0 "$@"
+  fi
+  rm -f "$list"
 }
 
 art() {
@@ -290,6 +326,7 @@ print(found ? "already" : "added");'
     echo "live update:"; eq_set 0 0 0 0 0 0 0 0 0 0; cat "$CACHE/eq.log"
     set -- $(pref gains "0 0 0 0 0 0 0 0 0 0"); [ "$(pref eq on)" = on ] && eq_set "$@" >/dev/null || send '{"command":["af","clr",""]}' >/dev/null ;;
   scan) scan "$2" ;;
+  import) shift; import_songs "$@" ;;
   art) art "$2" ;;
   prefs) cat "$PREFS" ;;
   set-pref) set_pref "$2" "$3" ;;
