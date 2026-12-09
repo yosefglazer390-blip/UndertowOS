@@ -1,0 +1,243 @@
+#!/usr/bin/python3
+"""Undertow: the Encrypted Vault, a LUKS2-encrypted space on the USB stick Undertow runs
+from, kept between sessions (including Private Sessions). Runs as root via pkexec from
+`veil-vault`; `status` also works without root.
+
+  vault status    vault=unsupported reason=…  |  vault=none [free=BYTES]
+                  vault=locked  |  vault=unlocked path=/run/veil/vault
+  vault create    make the Vault in the stick's free space (password on standard input)
+  vault unlock    open it (password on standard input)
+  vault lock      close it
+
+Creating adds one partition after the ones already on the stick: Undertow itself isn't
+touched, and the space it uses is the space that was empty. Passwords are only ever read
+from standard input, never from the command line.
+
+The Vault is mounted at /run/veil/vault (a root-owned place, so a link in someone's home
+folder can never redirect the mount); `veil-vault` makes ~/Vault point there.
+"""
+import json, os, subprocess, sys
+
+LABEL = "UndertowVault"
+MAPPER = "veil-vault"
+DEV = "/dev/mapper/" + MAPPER
+MOUNT = "/run/veil/vault"
+MARK = "/run/veil/vault-mount"
+LIVE = "/run/live/medium"
+MIN_FREE = 512 * 1024 * 1024
+PBKDF_MEMORY_KIB = 524288            # 512 MiB: strong, and still opens on a PC with little RAM
+
+
+def out(msg, code=0):
+    print(msg, file=sys.stderr if code else sys.stdout)
+    sys.exit(code)
+
+
+def run(*cmd, inp=None, check=True):
+    p = subprocess.run(cmd, input=inp, capture_output=True)
+    if check and p.returncode != 0:
+        raise RuntimeError(f"{os.path.basename(cmd[0])} failed: {p.stderr.decode(errors='replace').strip()}")
+    return p
+
+
+def text(*cmd):
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
+def boot_disk():
+    """(disk path, None) for the stick Undertow runs from, or (None, reason)."""
+    if not os.path.isdir(LIVE):
+        return None, "notlive"
+    src = text("findmnt", "-n", "-o", "SOURCE", LIVE)
+    if not src.startswith("/dev/"):
+        return None, "unknown"
+    name = os.path.basename(src)
+    if name.startswith(("sr", "loop")):
+        return None, "dvd"
+    kind = text("lsblk", "-dno", "TYPE", src)
+    if kind == "part":
+        parent = text("lsblk", "-dno", "PKNAME", src)
+        if not parent:
+            return None, "unknown"
+        disk = "/dev/" + parent
+    elif kind == "disk":
+        disk = src
+    else:
+        return None, "unknown"
+    if text("lsblk", "-dno", "RO", disk) == "1":
+        return None, "readonly"
+    return disk, None
+
+
+def vault_partition(disk):
+    try:
+        tree = json.loads(text("lsblk", "-J", "-p", "-o", "PATH,LABEL,FSTYPE,TYPE", disk) or "{}")
+    except ValueError:
+        return None
+    for dev in tree.get("blockdevices", []):
+        for child in dev.get("children", []) or []:
+            if child.get("fstype") == "crypto_LUKS" and child.get("label") == LABEL:
+                return child["path"]
+    return None
+
+
+def unlocked():
+    return os.path.exists(DEV) and os.path.ismount(MOUNT)
+
+
+def layout(disk):
+    """Partition table facts for creating: (label, sector size, partitions, free bytes at the end)."""
+    t = json.loads(run("sfdisk", "-J", disk).stdout)["partitiontable"]
+    ss = int(t.get("sectorsize", 512))
+    parts = t.get("partitions", [])
+    end = max((p["start"] + p["size"] for p in parts), default=2048)
+    total = int(text("blockdev", "--getsize64", disk) or 0) // ss
+    tail = 34 if t.get("label") == "gpt" else 0       # room for the backup GPT
+    end = (end + 2047) // 2048 * 2048                  # 1 MiB alignment, as sfdisk does
+    return t.get("label"), ss, parts, max(0, (total - tail - end) * ss)
+
+
+def status():
+    disk, why = boot_disk()
+    if not disk:
+        out(f"vault=unsupported reason={why}")
+    if vault_partition(disk):
+        out(f"vault=unlocked path={MOUNT}" if unlocked() else "vault=locked")
+    free = "?"
+    if os.geteuid() == 0:
+        try:
+            free = str(layout(disk)[3])
+        except (RuntimeError, ValueError, KeyError):
+            pass
+    out(f"vault=none free={free}")
+
+
+def read_password():
+    pw = sys.stdin.buffer.read(4096)
+    if pw.endswith(b"\n"):
+        pw = pw[:-1]
+    if not pw:
+        out("No password given.", 2)
+    return pw
+
+
+def owner():
+    uid = os.environ.get("PKEXEC_UID", "")
+    if not uid.isdigit() or int(uid) < 1000:
+        out("Use the Vault from your desktop (veil-vault).", 2)
+    import pwd
+    pw = pwd.getpwuid(int(uid))
+    return pw.pw_uid, pw.pw_gid
+
+
+def mount_vault():
+    os.makedirs("/run/veil", exist_ok=True)
+    if os.path.islink(MOUNT):
+        os.remove(MOUNT)
+    os.makedirs(MOUNT, mode=0o755, exist_ok=True)
+    os.chown(MOUNT, 0, 0)
+    fsck = run("e2fsck", "-p", DEV, check=False)
+    if fsck.returncode >= 4:
+        run("cryptsetup", "close", MAPPER, check=False)
+        out("The Vault needs repairing. On a computer with Undertow, run: sudo e2fsck -f " + DEV, 1)
+    run("mount", "-o", "nosuid,nodev,noatime", DEV, MOUNT)
+    with open(MARK, "w") as f:
+        f.write(MOUNT + "\n")
+    # Saved Tor bridges come back with the Vault
+    saved = os.path.join(MOUNT, ".undertow")
+    if os.path.exists(os.path.join(saved, "bridges.conf")):
+        run("/usr/lib/veil/bridges", "restore", saved, check=False)
+
+
+def create():
+    uid, gid = owner()
+    pw = read_password()
+    if len(pw) < 8:
+        out("Choose a password of at least 8 characters.", 2)
+    disk, why = boot_disk()
+    if not disk:
+        out({"dvd": "The Vault needs Undertow running from a USB stick, not a DVD or an ISO file.",
+             "readonly": "The USB stick is read-only (check for a lock switch on it).",
+             "notlive": "The Vault is for Undertow running from a USB stick."}.get(why, "Can't find the USB stick Undertow runs from."), 2)
+    if vault_partition(disk):
+        out("There's already a Vault on this stick.", 2)
+    label, ss, parts, free = layout(disk)
+    if free < MIN_FREE:
+        out("There isn't enough free space on the USB stick for a Vault (it needs at least 512 MB). "
+            "Use a bigger stick.", 2)
+    if label == "dos" and len(parts) >= 4:
+        out("This USB stick's partition table is full, so a Vault can't be added.", 2)
+    if label not in ("dos", "gpt"):
+        out("This USB stick's layout isn't one Undertow can add a Vault to.", 2)
+    if label == "gpt":
+        run("sfdisk", "--relocate", "gpt-bak-std", disk)
+    before = {p["node"] for p in parts}
+    # One new partition in the empty space after everything else; nothing existing moves
+    run("sfdisk", "--append", "--no-reread", "--no-tell-kernel", "--wipe-partitions", "always", "-q", disk,
+        inp=b",,L\n")
+    new = [p for p in json.loads(run("sfdisk", "-J", disk).stdout)["partitiontable"]["partitions"]
+           if p["node"] not in before]
+    if len(new) != 1:
+        raise RuntimeError("the new partition didn't appear")
+    node = new[0]["node"]
+    num = node[len(disk):].lstrip("p")
+    run("partx", "-a", "--nr", num, disk, check=False)
+    run("udevadm", "settle", check=False)
+    if not os.path.exists(node):
+        raise RuntimeError("the new partition didn't appear; take the stick out and put it back, then try again")
+    run("cryptsetup", "luksFormat", "--type", "luks2", "--label", LABEL, "--batch-mode",
+        "--pbkdf", "argon2id", "--pbkdf-memory", str(PBKDF_MEMORY_KIB), "--key-file", "-", node, inp=pw)
+    run("cryptsetup", "open", "--key-file", "-", node, MAPPER, inp=pw)
+    run("mkfs.ext4", "-q", "-L", "Vault", "-m", "0", "-E", f"root_owner={uid}:{gid}", DEV)
+    mount_vault()
+    size = f"{free / 1024 ** 3:.1f} GB" if free >= 1024 ** 3 else f"{free // 1024 ** 2} MB"
+    out(f"Your Vault is ready ({size}).")
+
+
+def unlock():
+    owner()
+    pw = read_password()
+    disk, why = boot_disk()
+    part = vault_partition(disk) if disk else None
+    if not part:
+        out("There's no Vault on this USB stick yet.", 2)
+    if unlocked():
+        out("The Vault is already open.")
+    if not os.path.exists(DEV):
+        p = run("cryptsetup", "open", "--tries", "1", "--key-file", "-", part, MAPPER, inp=pw, check=False)
+        if p.returncode == 2:
+            out("That password didn't open the Vault.", 3)
+        if p.returncode != 0:
+            out("The Vault couldn't be opened: " + p.stderr.decode(errors="replace").strip(), 1)
+    mount_vault()
+    out("Your Vault is open.")
+
+
+def lock():
+    owner()
+    if os.path.ismount(MOUNT):
+        run("sync", check=False)
+        if run("umount", MOUNT, check=False).returncode != 0:
+            out("Something is still using the Vault. Close the files and apps using it, then try again.", 3)
+    if os.path.exists(DEV):
+        run("cryptsetup", "close", MAPPER)
+    try: os.remove(MARK)
+    except OSError: pass
+    out("Your Vault is locked.")
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
+    if cmd == "status":
+        status()
+    if os.geteuid() != 0:
+        out("Must run as root (use: veil-vault)", 1)
+    try:
+        {"create": create, "unlock": unlock, "lock": lock}.get(cmd, lambda: out("usage: vault status|create|unlock|lock", 2))()
+    except RuntimeError as e:
+        out(f"Something went wrong with the Vault: {e}", 1)
+
+
+if __name__ == "__main__":
+    main()

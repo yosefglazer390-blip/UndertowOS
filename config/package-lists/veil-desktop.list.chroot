@@ -57,6 +57,9 @@ lynis
 
 # --- Tor (Private mode + Private Session) ---
 tor
+# Tor bridges for networks that block Tor (chosen in the privacy shield)
+obfs4proxy
+snowflake-client
 pkexec
 # Tor Browser itself is downloaded + signature-checked on first use (veil-torbrowser)
 gpgv

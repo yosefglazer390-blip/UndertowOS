@@ -10,6 +10,9 @@ ExecStartPre=/usr/bin/install -d -m 0700 -o debian-tor -g debian-tor /var/lib/to
 ExecStartPre=/usr/bin/install -d -m 0755 /run/veil
 ExecStartPre=/usr/bin/install -d -m 0755 -o debian-tor -g debian-tor /run/veil/tor
 ExecStart=/usr/bin/tor -f /etc/veil/torrc-private
+# Snowflake bridges must find their broker before Tor is connected, so Tor and its
+# bridge programs use the network's own DNS (written by /usr/lib/veil/direct-dns)
+BindReadOnlyPaths=-/run/veil/direct-resolv.conf:/etc/resolv.conf
 Restart=on-failure
 NoNewPrivileges=yes
 PrivateTmp=yes

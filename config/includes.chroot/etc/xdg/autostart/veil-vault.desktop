@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Undertow Vault
+Comment=Offer to unlock the Encrypted Vault on the USB stick
+Exec=veil-vault autostart
+NoDisplay=true
+X-KDE-autostart-phase=2
+OnlyShowIn=KDE;

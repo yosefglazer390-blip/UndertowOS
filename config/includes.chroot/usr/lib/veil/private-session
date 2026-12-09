@@ -66,6 +66,7 @@ EOF
 [ "$BOOT" -eq 0 ] && { systemctl restart systemd-resolved || true; }
 
 # 4 + 5. Mark the session, arm the USB kill switch, start Tor
+/usr/lib/veil/direct-dns 2>/dev/null || true   # the network's own DNS, for Snowflake bridges
 date -u +%s > "$STATE"
 chmod 644 "$STATE"
 systemctl start --no-block veil-usb-killswitch.service 2>/dev/null || true

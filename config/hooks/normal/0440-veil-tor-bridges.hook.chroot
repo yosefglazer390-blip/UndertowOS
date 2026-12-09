@@ -1,0 +1,33 @@
+#!/bin/sh
+# Undertow: the built-in Tor bridges (Snowflake and obfs4) offered in the privacy shield.
+# Taken from the list Tor Browser itself ships (tor-browser-build's pt_config.json), fetched
+# fresh every time the ISO is built, so they're never stale. If that fails, Snowflake
+# falls back to the bridge lines in Debian's snowflake-client example config.
+set -e
+OUT=/usr/share/veil/tor-bridges
+URL=https://gitlab.torproject.org/tpo/applications/tor-browser-build/-/raw/main/projects/tor-expert-bundle/pt_config.json
+mkdir -p "$OUT"
+TMP=$(mktemp)
+if curl -fsSL --retry 3 --max-time 60 "$URL" -o "$TMP" 2>/dev/null; then
+  python3 - "$TMP" "$OUT" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+for kind in ("snowflake", "obfs4"):
+    lines = [l.strip() for l in cfg.get("bridges", {}).get(kind, []) if l.strip()]
+    if lines:
+        open(f"{sys.argv[2]}/{kind}.txt", "w").write("\n".join(lines) + "\n")
+        print(f"veil: {len(lines)} built-in {kind} bridges")
+PY
+else
+  echo "veil: couldn't fetch Tor Browser's bridge list; keeping what's there"
+fi
+rm -f "$TMP"
+if [ ! -s "$OUT/snowflake.txt" ]; then
+  for f in /usr/share/doc/snowflake-client/examples/torrc /usr/share/doc/snowflake-client/examples/torrc.gz; do
+    [ -f "$f" ] || continue
+    case "$f" in *.gz) zcat "$f" ;; *) cat "$f" ;; esac | sed -n 's/^[[:space:]]*Bridge[[:space:]]\+\(snowflake .*\)/\1/p' > "$OUT/snowflake.txt" || true
+    [ -s "$OUT/snowflake.txt" ] && { echo "veil: Snowflake bridges from snowflake-client's example"; break; }
+  done
+  [ -s "$OUT/snowflake.txt" ] || rm -f "$OUT/snowflake.txt"
+fi
+chmod 644 "$OUT"/*.txt 2>/dev/null || true

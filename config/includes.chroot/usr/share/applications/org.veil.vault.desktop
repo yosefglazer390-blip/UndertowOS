@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Encrypted Vault
+GenericName=Keep files on the USB stick
+Comment=A password-protected space on the USB stick that keeps your files between sessions
+Exec=veil-vault open
+Icon=folder-encrypted
+Terminal=false
+Categories=Utility;Security;
+Keywords=vault;persistent;encrypted;luks;usb;storage;

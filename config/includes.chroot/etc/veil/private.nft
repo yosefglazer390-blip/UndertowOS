@@ -7,8 +7,17 @@ table inet veil_private
 delete table inet veil_private
 
 table inet veil_private {
+  # The Unsafe Browser (for signing in to hotel and café Wi-Fi) is the one exception.
+  # These start empty; /usr/lib/veil/unsafe-browser fills them while it's open,
+  # matching only that browser's own processes (its systemd cgroup).
+  chain unsafe_nat {
+  }
+  chain unsafe_out {
+  }
+
   chain nat_out {
     type nat hook output priority -100; policy accept;
+    jump unsafe_nat
     oif lo return
     meta skuid "debian-tor" return
     ip daddr 127.0.0.0/8 return
@@ -18,6 +27,7 @@ table inet veil_private {
 
   chain output {
     type filter hook output priority 10; policy drop;
+    jump unsafe_out
     oif lo accept
     meta skuid "debian-tor" ct state { new, established, related } accept
     ip daddr 127.0.0.0/8 accept

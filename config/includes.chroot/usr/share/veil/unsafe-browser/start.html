@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Unsafe Browser</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { font-family: "Noto Sans", sans-serif; color: #fff; display: flex; align-items: center; justify-content: center;
+         background: radial-gradient(circle at 50% 0%, #b3261e 0%, #4a0906 60%, #1c0302 100%); }
+  .card { max-width: 560px; padding: 32px 36px; border-radius: 18px; background: rgba(0,0,0,.35);
+          border: 1px solid rgba(255,160,150,.45); box-shadow: 0 10px 40px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.25); }
+  h1 { margin: 0 0 6px; font-size: 30px; }
+  .tag { display: inline-block; padding: 3px 12px; border-radius: 999px; background: #ffd166; color: #3a0a00; font-weight: bold; font-size: 13px; }
+  p { line-height: 1.5; color: #ffe3df; }
+  ol { line-height: 1.7; color: #ffe3df; padding-left: 22px; }
+  a.btn { display: inline-block; margin: 6px 8px 0 0; padding: 9px 18px; border-radius: 999px; color: #3a0a00; font-weight: bold; text-decoration: none;
+          background: linear-gradient(#fff3f1, #ffb3aa 50%, #ff8a7a 51%, #ffc2ba); border: 1px solid #fff; }
+</style></head>
+<body><div class="card">
+  <span class="tag">NOT ANONYMOUS</span>
+  <h1>Unsafe Browser</h1>
+  <p>This browser connects directly, without Tor, so the Wi-Fi network and the sites you visit can see where you are. Use it only to sign in to a hotel, café or airport network.</p>
+  <ol>
+    <li>Your network's login page may already have opened. If not, try a button below.</li>
+    <li>Sign in or accept the network's terms.</li>
+    <li>Close this browser. Tor connects by itself; use Tor Browser for everything else.</li>
+  </ol>
+  <a class="btn" href="http://neverssl.com/">Open a plain page (neverssl.com)</a>
+  <a class="btn" href="http://detectportal.firefox.com/canonical.html">Check for a login page</a>
+</div></body></html>

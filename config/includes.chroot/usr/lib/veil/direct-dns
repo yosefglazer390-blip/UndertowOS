@@ -1,0 +1,25 @@
+#!/bin/sh
+# Undertow: write /run/veil/direct-resolv.conf, the DNS servers of the network you're on
+# (plus Quad9 as a fallback). Runs as root.
+#
+# In a Private Session every normal lookup goes through Tor. Two things need the
+# network's own DNS instead, and see this file in place of /etc/resolv.conf:
+#   - Tor's Snowflake bridge, which has to find its broker before Tor is connected
+#   - the Unsafe Browser, which signs in to hotel and café Wi-Fi
+# The file is rewritten in place (never replaced), because those programs see it
+# through a bind mount that would keep pointing at a replaced file's old copy.
+OUT=/run/veil/direct-resolv.conf
+mkdir -p /run/veil
+
+servers=$(nmcli -t -g IP4.DNS device show 2>/dev/null | tr '|' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | grep -v '^127\.' | awk '!seen[$0]++' | head -n 2)
+
+{
+  echo "# Written by Undertow (direct-dns): the network's DNS, for Snowflake and the Unsafe Browser"
+  for s in $servers; do echo "nameserver $s"; done
+  echo "nameserver 9.9.9.9"
+  echo "options timeout:2 attempts:2"
+} > "$OUT.tmp"
+[ -f "$OUT" ] || : > "$OUT"
+cat "$OUT.tmp" > "$OUT"
+rm -f "$OUT.tmp"
+chmod 644 "$OUT"

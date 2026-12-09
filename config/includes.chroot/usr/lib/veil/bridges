@@ -1,0 +1,214 @@
+#!/usr/bin/python3
+"""Undertow: Tor bridges, for networks that block Tor. Runs as root (pkexec, from the
+privacy shield or `veil-privacy bridges`).
+
+  bridges status               kind=off|snowflake|obfs4|custom builtin=… transports=…
+  bridges set off              connect to Tor directly (the default)
+  bridges set snowflake        Snowflake: hides Tor inside what looks like a video call
+  bridges set obfs4            obfs4: Tor's built-in scrambled bridges
+  bridges set custom           your own bridge lines, read from standard input
+                               (get some at https://bridges.torproject.org)
+  bridges restore DIR          bring back bridges saved in DIR (the Vault does this)
+
+Writes /etc/veil/torrc-bridges, which the Private Session's Tor reads, and restarts
+Tor if a Private Session is running. If the Vault is open, a copy is saved there so
+your bridges come back next time.
+"""
+import os, re, shutil, subprocess, sys
+
+CONF = "/etc/veil/bridges.conf"          # kind=…
+LINES = "/etc/veil/bridges.lines"        # the bridge lines in use, one per line
+TORRC = "/etc/veil/torrc-bridges"        # included by /etc/veil/torrc-private
+BUILTIN = "/usr/share/veil/tor-bridges"  # snowflake.txt, obfs4.txt (fetched when the ISO is built)
+SESSION = "/run/veil/private-session"
+VAULT = "/run/veil/vault-mount"
+MAX_BRIDGES = 20
+
+TRANSPORTS = ("obfs4", "snowflake", "webtunnel", "meek_lite")
+ADDR = re.compile(r"^(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\]):\d{1,5}$")
+FPR = re.compile(r"^[0-9A-Fa-f]{40}$")
+ARG = re.compile(r"^[A-Za-z0-9_-]+=[A-Za-z0-9+/=:,._~%@?&\[\]-]*$")
+
+
+def say(msg, code=0):
+    print(msg, file=sys.stderr if code else sys.stdout)
+    sys.exit(code)
+
+
+def plugin_for(transport):
+    """The program that speaks this transport, or None if Undertow doesn't have one."""
+    if transport == "snowflake":
+        p = "/usr/bin/snowflake-client"
+        return p if os.access(p, os.X_OK) else None
+    lyre = "/usr/bin/lyrebird"
+    if os.access(lyre, os.X_OK):
+        return lyre                      # lyrebird speaks obfs4, meek_lite and webtunnel
+    if transport in ("obfs4", "meek_lite") and os.access("/usr/bin/obfs4proxy", os.X_OK):
+        return "/usr/bin/obfs4proxy"
+    return None
+
+
+def clean(text):
+    """Turn pasted text into checked bridge lines. Raises ValueError with a plain reason."""
+    out = []
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if len(line) > 2000:
+            raise ValueError(f"Line {n} is too long to be a bridge.")
+        if line.lower().startswith("bridge "):
+            line = line[7:].strip()
+        words = line.split()
+        i = 0
+        if words and words[0].lower() in TRANSPORTS:
+            words[0] = words[0].lower(); i = 1
+        if len(words) <= i or not ADDR.match(words[i]):
+            raise ValueError(f"Line {n} doesn't look like a bridge (it should start like "
+                             f"\"obfs4 1.2.3.4:443 …\").")
+        port = int(words[i].rsplit(":", 1)[1])
+        if not 0 < port < 65536:
+            raise ValueError(f"Line {n} has an impossible port number.")
+        i += 1
+        if i < len(words) and FPR.match(words[i]):
+            i += 1
+        for w in words[i:]:
+            if not ARG.match(w):
+                raise ValueError(f"Line {n} has something a bridge line can't contain: {w[:30]}")
+        out.append(" ".join(words))
+    if not out:
+        raise ValueError("There were no bridge lines in what you pasted.")
+    if len(out) > MAX_BRIDGES:
+        raise ValueError(f"That's more than {MAX_BRIDGES} bridges; a few are plenty.")
+    return out
+
+
+def transport_of(line):
+    first = line.split()[0]
+    return first if first in TRANSPORTS else None
+
+
+def builtin(kind):
+    try:
+        with open(os.path.join(BUILTIN, kind + ".txt")) as f:
+            return clean(f.read())
+    except (OSError, ValueError):
+        return []
+
+
+def torrc_for(lines):
+    used = sorted({t for t in map(transport_of, lines) if t})
+    plugins = {}
+    for t in used:
+        p = plugin_for(t)
+        if not p:
+            raise ValueError(f"Undertow can't use {t} bridges (the program for them isn't installed). "
+                             "Try obfs4 or Snowflake bridges instead.")
+        plugins.setdefault(p, []).append(t)
+    out = ["# Written by Undertow (/usr/lib/veil/bridges). Change it from the privacy shield.",
+           "UseBridges 1"]
+    for prog, ts in plugins.items():
+        out.append(f"ClientTransportPlugin {','.join(ts)} exec {prog}")
+    out += [f"Bridge {l}" for l in lines]
+    return "\n".join(out) + "\n"
+
+
+def write(path, text, mode=0o644):
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def current_kind():
+    try:
+        m = re.search(r"kind=(\w+)", open(CONF).read())
+        return m.group(1) if m else "off"
+    except OSError:
+        return "off"
+
+
+def restart_tor():
+    if not os.path.exists(SESSION):
+        return False
+    subprocess.run(["/usr/lib/veil/direct-dns"], check=False)
+    for f in ("/run/veil/tor-ready", "/run/veil/tor-progress"):
+        try: os.remove(f)
+        except OSError: pass
+    subprocess.run(["systemctl", "restart", "veil-tor.service"], check=False)
+    subprocess.run(["systemctl", "restart", "veil-tor-watch.service"], check=False)
+    return True
+
+
+def save_to_vault():
+    try:
+        mount = open(VAULT).read().strip()
+    except OSError:
+        return
+    if not mount or not os.path.ismount(mount):
+        return
+    dest = os.path.join(mount, ".undertow")
+    os.makedirs(dest, exist_ok=True)
+    st = os.stat(mount)
+    for src in (CONF, LINES):
+        if os.path.exists(src):
+            shutil.copyfile(src, os.path.join(dest, os.path.basename(src)))
+            os.chown(os.path.join(dest, os.path.basename(src)), st.st_uid, st.st_gid)
+    os.chown(dest, st.st_uid, st.st_gid)
+
+
+def apply(kind, lines):
+    torrc = torrc_for(lines) if kind != "off" else "# No bridges: Tor connects directly.\n"
+    os.makedirs("/etc/veil", exist_ok=True)
+    write(TORRC, torrc)
+    write(LINES, "\n".join(lines) + ("\n" if lines else ""), 0o600)
+    write(CONF, f"kind={kind}\n")
+    save_to_vault()
+    names = {"off": "Bridges are off", "snowflake": "Using Snowflake",
+             "obfs4": "Using obfs4 bridges", "custom": "Using your bridges"}
+    msg = names[kind] + "."
+    if restart_tor():
+        msg += " Reconnecting to Tor…"
+    say(msg)
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "status"
+    if cmd == "status":
+        have = [k for k in ("snowflake", "obfs4") if builtin(k) and plugin_for(k)]
+        ts = [t for t in TRANSPORTS if plugin_for(t)]
+        say(f"kind={current_kind()} builtin={','.join(have) or 'none'} transports={','.join(ts) or 'none'}")
+    if os.geteuid() != 0:
+        say("Must run as root (use: veil-privacy bridges …)", 1)
+    try:
+        if cmd == "set" and len(argv) > 2:
+            kind = argv[2]
+            if kind == "off":
+                apply("off", [])
+            elif kind in ("snowflake", "obfs4"):
+                lines = builtin(kind)
+                if not lines:
+                    say(f"This copy of Undertow has no built-in {kind} bridges. "
+                        "Paste your own from bridges.torproject.org instead.", 2)
+                apply(kind, lines)
+            elif kind == "custom":
+                apply("custom", clean(sys.stdin.read(100_000)))
+        elif cmd == "restore" and len(argv) > 2:
+            d = argv[2]
+            kind = re.search(r"kind=(\w+)", open(os.path.join(d, "bridges.conf")).read()).group(1)
+            if kind == "off" or current_kind() != "off":
+                say("Nothing to restore.")
+            if kind == "custom":
+                apply("custom", clean(open(os.path.join(d, "bridges.lines")).read(100_000)))
+            elif kind in ("snowflake", "obfs4"):
+                apply(kind, builtin(kind) or clean(open(os.path.join(d, "bridges.lines")).read(100_000)))
+        say("usage: bridges status | set off|snowflake|obfs4|custom | restore DIR", 2)
+    except ValueError as e:
+        say(str(e), 2)
+    except (OSError, AttributeError) as e:
+        say(f"Couldn't change bridges: {e}", 1)
+
+
+if __name__ == "__main__":
+    main(sys.argv)

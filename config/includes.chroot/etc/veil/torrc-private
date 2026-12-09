@@ -19,3 +19,6 @@ CookieAuthFile /run/veil/tor/control.cookie
 
 AvoidDiskWrites 1
 ClientUseIPv6 0
+
+# Bridges, for networks that block Tor (chosen in the privacy shield; empty = connect directly)
+%include /etc/veil/torrc-bridges

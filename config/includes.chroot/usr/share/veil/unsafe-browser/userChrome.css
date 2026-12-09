@@ -1,0 +1,17 @@
+/* Undertow Unsafe Browser: unmistakably red, so it's never confused with Tor Browser. */
+#navigator-toolbox {
+  background: linear-gradient(#b3261e, #7a120d) !important;
+  border-bottom: 2px solid #ff6b5e !important;
+}
+#navigator-toolbox::before {
+  content: "UNSAFE BROWSER · not anonymous · only for signing in to Wi-Fi";
+  display: block;
+  padding: 4px 0;
+  text-align: center;
+  font-weight: bold;
+  color: #fff;
+  background: #5c0b07;
+  letter-spacing: 0.5px;
+}
+#TabsToolbar, #nav-bar { background: transparent !important; color: #fff !important; }
+.tab-background[selected] { background: #ffffff33 !important; }

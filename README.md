@@ -2,8 +2,15 @@
 
 A friendly everyday desktop with privacy underneath. Built on **Debian 13 "trixie"** with **KDE Plasma 6**, themed in **Undertow Graphite**: smoked graphite glass, glossy icon tiles and blue light streaks on slate.
 
-This is **Undertow 1.0.24** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, seven wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
+This is **Undertow 1.0.25** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, seven wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
 
+
+## Undertow 1.0.25: Milestone 2 finished
+
+- **Tor bridges:** for networks that block Tor. Pick one in the privacy shield: Snowflake, obfs4 (Tor's built-in bridges, fetched fresh from Tor Browser's list whenever the ISO is built), or paste your own from bridges.torproject.org. A running Private Session reconnects at once, and the shield now shows Tor's progress ("Connecting to Tor… 45%"). Also `veil-privacy bridges snowflake|obfs4|off|paste`.
+- **Unsafe Browser:** in a Private Session, "Sign in to Wi-Fi (Unsafe Browser)" opens a bright red, throwaway Firefox for hotel, café and airport login pages. It's the only thing allowed past the Tor-only firewall, only while it's open, using the network's own DNS; it can't see your home folder and forgets everything when closed.
+- **Encrypted Vault:** a LUKS2-encrypted space in the free part of your USB stick that keeps files between sessions, Private Sessions included. Set it up, unlock and lock it from the shield or the Encrypted Vault app; it's the Vault folder in your home folder, and Undertow offers to unlock it when you log in. Your Tor bridges are saved in it too. Undertow itself isn't touched.
+- New packages: `obfs4proxy`, `snowflake-client`.
 
 ## Undertow 1.0.24
 

@@ -5,6 +5,12 @@
 #   veil-privacy set everyday      Browser opens Firefox (hardened, tracker blocking)
 #   veil-privacy set private       Browser opens Tor Browser
 #   veil-privacy session           start a Tails-style Private Session (USB only, asks once)
+#   veil-privacy bridges           show the Tor bridges setting
+#   veil-privacy bridges off|snowflake|obfs4
+#                                  choose bridges, for networks that block Tor
+#   veil-privacy bridges paste     paste your own bridge lines (from bridges.torproject.org)
+#   veil-privacy bridges custom    the same, reading the lines from standard input
+#   veil-privacy unsafe-browser    open the Unsafe Browser to sign in to Wi-Fi (Private Session)
 set -e
 
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}/veil"
@@ -18,6 +24,10 @@ current_mode() {
   case "$m" in private) echo private ;; *) echo everyday ;; esac
 }
 
+bridges_kind() {
+  sed -n 's/^kind=\([a-z0-9]*\).*/\1/p' /etc/veil/bridges.conf 2>/dev/null | head -n1 | grep . || echo off
+}
+
 tor_state() {
   if ! systemctl is-active --quiet veil-tor.service 2>/dev/null; then echo off; return; fi
   if [ -e /run/veil/tor-ready ]; then echo on; else echo starting; fi
@@ -25,7 +35,8 @@ tor_state() {
 
 case "${1:-status}" in
   status)
-    echo "mode=$(current_mode) live=$live tor=$(tor_state)"
+    pct=$(cat /run/veil/tor-progress 2>/dev/null || echo 0)
+    echo "mode=$(current_mode) live=$live tor=$(tor_state) torpct=$pct bridges=$(bridges_kind)"
     ;;
   set)
     if [ "$(current_mode)" = session ]; then
@@ -42,7 +53,32 @@ case "${1:-status}" in
     fi
     exec pkexec /usr/lib/veil/private-session
     ;;
+  bridges)
+    case "${2:-status}" in
+      status) exec /usr/lib/veil/bridges status ;;
+      off|snowflake|obfs4) exec pkexec /usr/lib/veil/bridges set "$2" ;;
+      custom) exec pkexec /usr/lib/veil/bridges set custom ;;
+      paste)
+        lines=$(kdialog --title "Your own Tor bridges" --textinputbox \
+"Paste bridge lines, one per line. They look like:
+obfs4 192.0.2.10:443 0123…ABCD cert=… iat-mode=0
+
+To get some, visit bridges.torproject.org from another device,
+or email bridges@torproject.org from a Gmail or Riseup address." "" 640 260) || exit 0
+        [ -n "$lines" ] || exit 0
+        if out=$(printf '%s\n' "$lines" | pkexec /usr/lib/veil/bridges set custom 2>&1); then
+          kdialog --title "Tor bridges" --passivepopup "$out" 6 2>/dev/null &
+        else
+          kdialog --title "Tor bridges" --sorry "$out" 2>/dev/null; exit 2
+        fi
+        ;;
+      *) echo "usage: veil-privacy bridges [status | off | snowflake | obfs4 | paste | custom]" >&2; exit 2 ;;
+    esac
+    ;;
+  unsafe-browser)
+    exec /usr/bin/veil-unsafe-browser
+    ;;
   *)
-    echo "usage: veil-privacy status | set everyday|private | session" >&2; exit 2
+    echo "usage: veil-privacy status | set everyday|private | session | bridges … | unsafe-browser" >&2; exit 2
     ;;
 esac

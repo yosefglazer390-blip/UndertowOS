@@ -1,0 +1,92 @@
+#!/bin/sh
+# Undertow: the Unsafe Browser, for signing in to Wi-Fi during a Private Session. Runs as
+# root (pkexec, from veil-unsafe-browser).
+#
+#   unsafe-browser start WAYLAND_DISPLAY DISPLAY XAUTHORITY
+#   unsafe-browser cleanup        (run by systemd when the browser closes)
+#
+# How it gets around the Tor-only firewall, and only it:
+#   - Firefox runs, as you, in its own system service (veil-unsafe-browser.service), so
+#     all its processes share one cgroup. Two firewall rules let exactly that cgroup out
+#     directly; nothing else changes. The rules are removed when it closes.
+#   - It sees the network's own DNS (direct-dns) in place of Tor's, because Wi-Fi login
+#     pages usually only work with the network's DNS.
+#   - A fresh, empty profile in memory; your home folder is hidden from it; whatever it
+#     downloads is gone when it closes.
+set -e
+UNIT=veil-unsafe-browser.service
+CG=system.slice/$UNIT
+D=/run/veil/unsafe-browser
+SHARE=/usr/share/veil/unsafe-browser
+
+fail() { echo "$1" >&2; exit "${2:-1}"; }
+
+cleanup() {
+  nft flush chain inet veil_private unsafe_nat 2>/dev/null || true
+  nft flush chain inet veil_private unsafe_out 2>/dev/null || true
+  rm -rf "$D"
+}
+
+case "$1" in
+  cleanup) cleanup; exit 0 ;;
+  start) ;;
+  *) fail "usage: unsafe-browser start WAYLAND_DISPLAY DISPLAY XAUTHORITY" 2 ;;
+esac
+
+[ "$(id -u)" -eq 0 ] || fail "Must run as root (use: veil-unsafe-browser)"
+uid="${PKEXEC_UID:-}"
+[ -n "$uid" ] && [ "$uid" -ge 1000 ] 2>/dev/null || fail "Start it from your desktop (veil-unsafe-browser)." 2
+gid=$(id -g "$uid")
+[ -e /run/veil/private-session ] || fail "The Unsafe Browser is only for Private Sessions." 2
+
+wl="$2"; dpy="$3"; xa="$4"
+printf '%s\n' "$wl"  | grep -Eq '^(wayland-[0-9]+)?$'      || fail "Unexpected display name." 2
+printf '%s\n' "$dpy" | grep -Eq '^(:[0-9]+(\.[0-9]+)?)?$'  || fail "Unexpected display name." 2
+[ -n "$wl$dpy" ] || fail "No desktop to show the browser on." 2
+
+if systemctl is-active --quiet "$UNIT"; then
+  echo "The Unsafe Browser is already open."
+  exit 0
+fi
+systemctl reset-failed "$UNIT" 2>/dev/null || true
+cleanup
+
+# The network's DNS, a fresh profile, and the browser's own empty home
+/usr/lib/veil/direct-dns
+install -d -m 0755 "$D"
+install -d -m 0700 -o "$uid" -g "$gid" "$D/home" "$D/home/profile" "$D/home/profile/chrome" "$D/home/Downloads"
+install -m 0644 -o "$uid" -g "$gid" "$SHARE/user.js" "$D/home/profile/user.js"
+install -m 0644 -o "$uid" -g "$gid" "$SHARE/userChrome.css" "$D/home/profile/chrome/userChrome.css"
+
+set -- --setenv=HOME="$D/home" --setenv=XDG_RUNTIME_DIR="/run/user/$uid" --setenv=XDG_DOWNLOAD_DIR="$D/home/Downloads"
+if [ -n "$wl" ]; then
+  set -- "$@" --setenv=WAYLAND_DISPLAY="$wl" --setenv=MOZ_ENABLE_WAYLAND=1
+fi
+if [ -n "$dpy" ]; then
+  set -- "$@" --setenv=DISPLAY="$dpy"
+  # X11 needs the cookie file; copy it, because the browser can't see your home folder
+  if [ -n "$xa" ] && [ -f "$xa" ] && [ "$(stat -c %u "$xa")" = "$uid" ]; then
+    install -m 0600 -o "$uid" -g "$gid" "$xa" "$D/home/.Xauthority"
+    set -- "$@" --setenv=XAUTHORITY="$D/home/.Xauthority"
+  fi
+fi
+
+systemd-run --quiet --unit="$UNIT" --description="Undertow Unsafe Browser" \
+  --uid="$uid" --gid="$gid" "$@" \
+  -p BindReadOnlyPaths=/run/veil/direct-resolv.conf:/etc/resolv.conf \
+  -p BindReadOnlyPaths=/etc/veil/unsafe-nsswitch.conf:/etc/nsswitch.conf \
+  -p TemporaryFileSystem=/home \
+  -p NoNewPrivileges=yes \
+  -p "ExecStopPost=+/usr/lib/veil/unsafe-browser cleanup" \
+  /usr/lib/veil/unsafe-browser-run
+
+# Let exactly that service's processes out directly
+for i in $(seq 1 50); do
+  [ -d "/sys/fs/cgroup/$CG" ] && break
+  sleep 0.1
+done
+[ -d "/sys/fs/cgroup/$CG" ] || { systemctl stop "$UNIT" 2>/dev/null || true; fail "The Unsafe Browser couldn't start."; }
+nft add rule inet veil_private unsafe_nat socket cgroupv2 level 2 "\"$CG\"" accept
+nft add rule inet veil_private unsafe_out socket cgroupv2 level 2 "\"$CG\"" accept
+touch "$D/ready"
+echo "The Unsafe Browser is open. Close it once you're signed in."

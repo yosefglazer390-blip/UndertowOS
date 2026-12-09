@@ -1,0 +1,92 @@
+#!/bin/sh
+# veil-vault: Undertow's Encrypted Vault, a password-protected space on the USB stick that
+# keeps your files (and Tor bridges) between sessions, Private Sessions included.
+#
+#   veil-vault status      vault=unsupported|none|locked|unlocked …
+#   veil-vault create      set one up in the stick's free space
+#   veil-vault unlock      open it (asks for the password); then it's at ~/Vault
+#   veil-vault open        open ~/Vault in My Files (unlocking first if needed)
+#   veil-vault lock        lock it
+#   veil-vault autostart   at login: offer to unlock, if there's a locked Vault
+T="Encrypted Vault"
+HELPER=/usr/lib/veil/vault
+LINK="$HOME/Vault"
+
+state() { $HELPER status | sed -n 's/^vault=\([a-z]*\).*/\1/p'; }
+
+link() {
+  # ~/Vault points at where the Vault is mounted (unless you already have your own Vault folder)
+  if [ -L "$LINK" ] || [ ! -e "$LINK" ]; then ln -sfn /run/veil/vault "$LINK"; fi
+}
+
+show() { link; xdg-open "$LINK" >/dev/null 2>&1 & }
+
+unlock() {
+  prompt="Type your Vault's password to open it:"
+  for i in 1 2 3; do
+    pw=$(kdialog --title "$T" --password "$prompt" 2>/dev/null) || exit 0
+    out=$(printf '%s' "$pw" | pkexec $HELPER unlock 2>&1); rc=$?
+    pw=""
+    case $rc in
+      0) link; kdialog --title "$T" --passivepopup "$out It's in your home folder, as Vault." 5 2>/dev/null & return 0 ;;
+      3) prompt="That password didn't open the Vault. Try again:" ;;
+      *) kdialog --title "$T" --sorry "$out" 2>/dev/null; exit 1 ;;
+    esac
+  done
+  kdialog --title "$T" --sorry "That password didn't open the Vault." 2>/dev/null
+  exit 1
+}
+
+create() {
+  case "$(state)" in
+    none) ;;
+    locked|unlocked) kdialog --title "$T" --msgbox "There's already a Vault on this USB stick." 2>/dev/null; exit 0 ;;
+    *) kdialog --title "$T" --msgbox "The Vault is for Undertow running from a USB stick. (Installed Undertow is protected by the encryption you chose when installing.)" 2>/dev/null; exit 0 ;;
+  esac
+  kdialog --title "$T" --warningcontinuecancel "Set up an Encrypted Vault?
+
+The Vault uses the empty space on this USB stick to keep your files between sessions, locked with a password. Undertow itself isn't touched.
+
+Choose the password carefully: if you forget it, nobody can open the Vault, not even you." --continue-label "Set up Vault" 2>/dev/null || exit 0
+  while :; do
+    p1=$(kdialog --title "$T" --password "Choose a password for your Vault (at least 8 characters):" 2>/dev/null) || exit 0
+    if [ ${#p1} -lt 8 ]; then kdialog --title "$T" --sorry "Use at least 8 characters. A few random words make a strong, memorable password." 2>/dev/null; continue; fi
+    p2=$(kdialog --title "$T" --password "Type the same password again:" 2>/dev/null) || exit 0
+    [ "$p1" = "$p2" ] && break
+    kdialog --title "$T" --sorry "Those didn't match. Try again." 2>/dev/null
+  done
+  p2=""
+  kdialog --title "$T" --passivepopup "Setting up your Vault. This takes up to a minute…" 30 2>/dev/null &
+  out=$(printf '%s' "$p1" | pkexec $HELPER create 2>&1); rc=$?
+  p1=""
+  if [ $rc -ne 0 ]; then kdialog --title "$T" --sorry "$out" 2>/dev/null; exit 1; fi
+  link
+  kdialog --title "$T" --msgbox "$out
+
+It's the Vault folder in your home folder. Anything you put there is kept, encrypted, on the USB stick. Lock it from the privacy shield, or just shut down." 2>/dev/null
+  show
+}
+
+case "${1:-status}" in
+  status) exec $HELPER status ;;
+  create) create ;;
+  unlock) [ "$(state)" = unlocked ] && { link; exit 0; }; unlock ;;
+  open)
+    case "$(state)" in
+      unlocked) show ;;
+      locked) unlock && show ;;
+      none) create ;;
+      *) kdialog --title "$T" --msgbox "The Vault is for Undertow running from a USB stick." 2>/dev/null ;;
+    esac ;;
+  lock)
+    if out=$(pkexec $HELPER lock 2>&1); then
+      kdialog --title "$T" --passivepopup "$out" 4 2>/dev/null &
+    else
+      kdialog --title "$T" --sorry "$out" 2>/dev/null; exit 1
+    fi ;;
+  autostart)
+    [ "$(state)" = locked ] || exit 0
+    kdialog --title "$T" --yesno "Unlock your Encrypted Vault?" --yes-label "Unlock" --no-label "Not now" 2>/dev/null || exit 0
+    unlock ;;
+  *) echo "usage: veil-vault status|create|unlock|open|lock|autostart" >&2; exit 2 ;;
+esac

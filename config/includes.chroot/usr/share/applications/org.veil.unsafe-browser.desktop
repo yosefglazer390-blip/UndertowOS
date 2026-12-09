@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Unsafe Browser
+GenericName=Sign in to Wi-Fi (not anonymous)
+Comment=Only for signing in to hotel, café or airport Wi-Fi during a Private Session
+Exec=veil-unsafe-browser
+Icon=dialog-warning
+Terminal=false
+Categories=Network;WebBrowser;
+Keywords=captive;portal;wifi;hotel;login;
+StartupWMClass=UndertowUnsafeBrowser

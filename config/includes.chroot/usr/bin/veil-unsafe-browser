@@ -1,0 +1,21 @@
+#!/bin/sh
+# veil-unsafe-browser: open the Unsafe Browser, only for signing in to hotel, café or
+# airport Wi-Fi during a Private Session. It does NOT use Tor: sites see where you are.
+# (Like Tails' Unsafe Browser.) Its window is red so it can't be mistaken for Tor Browser.
+title="Unsafe Browser"
+if [ ! -e /run/veil/private-session ]; then
+  kdialog --title "$title" --msgbox "The Unsafe Browser is only for Private Sessions.
+
+Right now your normal Browser already connects directly, so use that to sign in to Wi-Fi." 2>/dev/null
+  exit 0
+fi
+kdialog --title "$title" --warningcontinuecancel "The Unsafe Browser is NOT anonymous.
+
+Use it only to sign in to a Wi-Fi network that shows a login or \"accept the terms\" page (hotels, cafés, airports). Everything you do in it can be seen and traced to you.
+
+When you're signed in, close it and use Tor Browser for everything else." --continue-label "Open Unsafe Browser" 2>/dev/null || exit 0
+
+if ! out=$(pkexec /usr/lib/veil/unsafe-browser start "${WAYLAND_DISPLAY:-}" "${DISPLAY:-}" "${XAUTHORITY:-}" 2>&1); then
+  kdialog --title "$title" --sorry "${out:-The Unsafe Browser couldn't open.}" 2>/dev/null
+  exit 1
+fi

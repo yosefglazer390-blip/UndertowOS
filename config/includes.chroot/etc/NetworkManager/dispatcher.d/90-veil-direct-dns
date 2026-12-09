@@ -1,0 +1,6 @@
+#!/bin/sh
+# Undertow: during a Private Session, keep the network's DNS list (for Snowflake and
+# the Unsafe Browser) up to date when you join a different network.
+[ -e /run/veil/private-session ] || exit 0
+case "$2" in up|dhcp4-change|connectivity-change) exec /usr/lib/veil/direct-dns ;; esac
+exit 0
