@@ -28,12 +28,39 @@ PlasmoidItem {
         "org.veil.flash.desktop", "org.kde.konsole.desktop", "org.kde.kcalc.desktop", "org.kde.discover.desktop"
     ]
 
+    // Plain names for apps whose own names don't say what they do (only in this menu)
+    readonly property var plainNames: ({
+        "org.kde.dolphin.desktop": "My Files", "org.kde.gwenview.desktop": "Image Viewer", "org.kde.ark.desktop": "Archives",
+        "org.kde.kwrite.desktop": "Text Editor", "org.kde.kate.desktop": "Code Editor", "org.kde.konsole.desktop": "Terminal",
+        "org.kde.spectacle.desktop": "Screenshot", "mpv.desktop": "Video Player", "org.kde.kcalc.desktop": "Calculator",
+        "org.kde.discover.desktop": "App Store", "systemsettings.desktop": "System Settings", "org.kde.kinfocenter.desktop": "System Info"
+    })
+    // Left out of "All apps" (still found by searching): copies of Undertow's own apps and technical tools
+    readonly property var tucked: [
+        "firefox-esr.desktop", "org.kde.drkonqi.coredump.gui.desktop", "org.kde.plasma.emojier.desktop",
+        "org.kde.kinfocenter.desktop", "org.kde.kmenuedit.desktop", "org.kde.plasma-systemmonitor.desktop",
+        "org.kde.discover.urlhandler.desktop", "shoreline-panic.desktop", "org.veil.welcome.desktop",
+        "org.kde.plasma-welcome.desktop", "kdesystemsettings.desktop", "org.freedesktop.Xwayland.desktop", "rs.ruffle.Ruffle.desktop"
+    ]
+    readonly property var groupOrder: ["Internet", "Games", "Media & art", "Tools", "System"]
+    function groupFor(cats, id) {
+        var c = ";" + (cats || "") + ";"
+        if (c.indexOf(";Game;") >= 0) return "Games"
+        if (c.indexOf(";Network;") >= 0) return "Internet"
+        if (c.indexOf(";Settings;") >= 0 || c.indexOf(";System;") >= 0) return "System"
+        if (c.indexOf(";AudioVideo;") >= 0 || c.indexOf(";Audio;") >= 0 || c.indexOf(";Video;") >= 0 || c.indexOf(";Graphics;") >= 0) return "Media & art"
+        return "Tools"
+    }
+
     readonly property var pinned: apps.filter(a => pinnedIds.indexOf(a.id) >= 0)
         .sort((a, b) => pinnedIds.indexOf(a.id) - pinnedIds.indexOf(b.id))
+    readonly property var allSorted: apps.filter(a => tucked.indexOf(a.id) < 0)
+        .sort((a, b) => (groupOrder.indexOf(a.group) - groupOrder.indexOf(b.group)) || a.name.localeCompare(b.name))
     readonly property var results: {
         var q = query.trim().toLowerCase()
-        if (!q.length) return showAll ? apps : pinned
-        return apps.filter(a => a.name.toLowerCase().indexOf(q) >= 0 || a.desc.toLowerCase().indexOf(q) >= 0)
+        if (!q.length) return showAll ? allSorted : pinned
+        return apps.filter(a => a.name.toLowerCase().indexOf(q) >= 0 || a.desc.toLowerCase().indexOf(q) >= 0
+                                || a.realName.toLowerCase().indexOf(q) >= 0)
     }
 
     readonly property color accent: root.tone("#8fbbe8", "#7fe9ff")
@@ -55,8 +82,9 @@ PlasmoidItem {
                 out.split("\n").forEach(function (line) {
                     var f = line.split("\t")
                     if (f.length < 2 || !f[1]) return
-                    list.push({ path: f[0], name: f[1], icon: f[2] || "application-x-executable",
-                                desc: f[3] || "", id: f[0].split("/").pop() })
+                    var id = f[0].split("/").pop()
+                    list.push({ path: f[0], name: root.plainNames[id] || f[1], realName: f[1], icon: f[2] || "application-x-executable",
+                                desc: f[3] || "", id: id, group: root.groupFor(f[4], id) })
                 })
                 root.apps = list
             } else if (source === "veil-apps user") {
@@ -106,10 +134,10 @@ PlasmoidItem {
     // ---- the menu ---------------------------------------------------------
     fullRepresentation: Item {
         id: menu
-        Layout.preferredWidth: 600
-        Layout.preferredHeight: 560
-        Layout.minimumWidth: 600
-        Layout.minimumHeight: 560
+        Layout.preferredWidth: 700
+        Layout.preferredHeight: 600
+        Layout.minimumWidth: 700
+        Layout.minimumHeight: 600
 
         Keys.onEscapePressed: root.expanded = false
 
@@ -135,12 +163,13 @@ PlasmoidItem {
 
         RowLayout {
             anchors.fill: parent
-            anchors.margins: 12
-            spacing: 12
+            anchors.margins: 14
+            spacing: 14
 
             // ---------- left column: search + apps ----------
             ColumnLayout {
-                Layout.preferredWidth: 340
+                Layout.preferredWidth: 400
+                Layout.maximumWidth: 400
                 Layout.fillHeight: true
                 spacing: 8
 
@@ -171,13 +200,30 @@ PlasmoidItem {
                     model: root.results
                     keyNavigationEnabled: true
                     highlightMoveDuration: 0
+                    spacing: 2
                     readonly property bool big: !root.showAll && !root.query.length
+                    // small headings between the groups in "All apps"
+                    section.property: root.showAll && !root.query.length ? "group" : ""
+                    section.delegate: Item {
+                        required property string section
+                        width: list.width; height: 30
+                        PlasmaComponents.Label {
+                            anchors.left: parent.left; anchors.leftMargin: 8; anchors.bottom: parent.bottom; anchors.bottomMargin: 4
+                            text: parent.section.toUpperCase()
+                            color: root.accent
+                            font.pixelSize: Kirigami.Theme.smallFont.pixelSize; font.letterSpacing: 1.5; font.weight: Font.DemiBold
+                        }
+                        Rectangle {
+                            anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
+                            anchors.leftMargin: 8; anchors.rightMargin: 8; height: 1; color: "#26c8d2dc"
+                        }
+                    }
                     delegate: MouseArea {
                         id: row
                         required property var modelData
                         required property int index
                         width: list.width
-                        height: list.big ? 48 : 34
+                        height: list.big ? 48 : 36
                         hoverEnabled: true
                         onClicked: root.launch(modelData)
                         Keys.onReturnPressed: root.launch(modelData)
@@ -271,11 +317,17 @@ PlasmoidItem {
                 ColumnLayout {
                     Layout.alignment: Qt.AlignHCenter
                     spacing: 4
-                    Kirigami.Icon {
+                    Item {   // your picture (set in the welcome app), or the default User tile
                         Layout.alignment: Qt.AlignHCenter
-                        source: "user-identity"
-                        Layout.preferredWidth: 72
-                        Layout.preferredHeight: 72
+                        Layout.preferredWidth: 76; Layout.preferredHeight: 76
+                        Image {
+                            id: facePic
+                            anchors.fill: parent
+                            source: root.home ? "file://" + root.home + "/.face.icon" : ""
+                            fillMode: Image.PreserveAspectFit; cache: false; smooth: true; mipmap: true
+                            sourceSize.width: 152; sourceSize.height: 152
+                        }
+                        Kirigami.Icon { anchors.fill: parent; source: "user-identity"; visible: facePic.status !== Image.Ready }
                     }
                     PlasmaComponents.Label {
                         Layout.alignment: Qt.AlignHCenter
@@ -284,7 +336,7 @@ PlasmoidItem {
                         font.weight: Font.DemiBold
                     }
                 }
-                Item { Layout.preferredHeight: 6 }
+                Item { Layout.preferredHeight: 8 }
 
                 Repeater {
                     model: [
@@ -293,6 +345,7 @@ PlasmoidItem {
                         { label: "Pictures",  icon: "folder-pictures",         place: "Pictures" },
                         { label: "Music",     icon: "folder-music",            place: "Music" },
                         { label: "Downloads", icon: "folder-download",         place: "Downloads" },
+                        { divider: true },
                         { label: "App Store", icon: "system-software-install", cmd: "plasma-discover" },
                         { label: "Personalize", icon: "preferences-desktop",     cmd: "veil-personalize" },
                         { label: "Undertow Guard", icon: "security-high",           cmd: "veil-guard" },
@@ -302,18 +355,24 @@ PlasmoidItem {
                         id: place
                         required property var modelData
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 36
-                        hoverEnabled: true
+                        Layout.preferredHeight: modelData.divider ? 13 : 36
+                        hoverEnabled: !modelData.divider
+                        enabled: !modelData.divider
                         onClicked: modelData.cmd ? root.runCmd(modelData.cmd) : root.openPlace(modelData.place)
+                        Rectangle {   // a thin line between your places and the tools
+                            visible: !!place.modelData.divider
+                            anchors.centerIn: parent; width: parent.width - 16; height: 1; color: "#30c8d2dc"
+                        }
                         Rectangle {
                             anchors.fill: parent; radius: 6
-                            visible: place.containsMouse
+                            visible: place.containsMouse && !place.modelData.divider
                             color: root.tone("#264a90d9", "#2645ceec"); border.width: 1; border.color: root.tone("#558fbbe8", "#5595e3f5")
                         }
                         RowLayout {
-                            anchors.fill: parent; anchors.leftMargin: 8; spacing: 10
-                            Kirigami.Icon { source: place.modelData.icon; Layout.preferredWidth: 24; Layout.preferredHeight: 24 }
-                            PlasmaComponents.Label { text: place.modelData.label; color: root.textColor; Layout.fillWidth: true }
+                            visible: !place.modelData.divider
+                            anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 6; spacing: 10
+                            Kirigami.Icon { source: place.modelData.icon || ""; Layout.preferredWidth: 24; Layout.preferredHeight: 24 }
+                            PlasmaComponents.Label { text: place.modelData.label || ""; color: root.textColor; Layout.fillWidth: true; elide: Text.ElideRight }
                         }
                     }
                 }
@@ -347,13 +406,17 @@ PlasmoidItem {
                 }
                 RowLayout {
                     Layout.fillWidth: true
+                    Layout.topMargin: 2
                     spacing: 6
                     Repeater {
                         model: [ { label: "Restart", a: "restart" }, { label: "Log out", a: "logout" }, { label: "Lock", a: "lock" } ]
                         delegate: MouseArea {
                             id: small
                             required property var modelData
+                            // equal widths that share the row (MouseArea has no size of its own to go by)
                             Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            Layout.minimumWidth: 60
                             Layout.preferredHeight: 30
                             hoverEnabled: true
                             onClicked: root.runCmd("veil-apps power " + modelData.a)

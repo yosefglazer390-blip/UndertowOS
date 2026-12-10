@@ -1,6 +1,6 @@
 #!/bin/sh
 # veil-apps: helper for the Undertow launcher.
-#   veil-apps list               one app per line: path<TAB>name<TAB>icon<TAB>description
+#   veil-apps list               one app per line: path<TAB>name<TAB>icon<TAB>description<TAB>categories
 #   veil-apps launch FILE        start the app described by a .desktop file
 #   veil-apps user               full name<TAB>home folder
 #   veil-apps power ACTION       shutdown | restart | logout | lock
@@ -31,6 +31,7 @@ list() {
         /^GenericName=/ { gen = substr($0, 13) }
         /^Comment=/     { com = substr($0, 9) }
         /^Icon=/        { icon = substr($0, 6) }
+        /^Categories=/  { cats = substr($0, 12) }
         /^NoDisplay=true/ { hide = 1 }
         /^Hidden=true/    { hide = 1 }
         /^OnlyShowIn=/  { only = substr($0, 12) }
@@ -40,7 +41,7 @@ list() {
           if (only != "" && !index(only, "KDE")) exit
           desc = (gen != "") ? gen : com
           gsub(/\t/, " ", name); gsub(/\t/, " ", desc)
-          printf "%s\t%s\t%s\t%s\n", path, name, icon, desc
+          printf "%s\t%s\t%s\t%s\t%s\n", path, name, icon, desc, cats
         }' "$f"
     done
   done | sort -t "$(printf '\t')" -k2,2f
