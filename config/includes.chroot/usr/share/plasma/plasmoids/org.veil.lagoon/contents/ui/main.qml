@@ -42,7 +42,7 @@ PlasmoidItem {
     property int kbps: 0
 
     property int tab: 1              // 0 now playing, 1 library, 2 radio, 3 devices
-    property string listView: "all"  // all | favorites | artists | albums
+    property string listView: "all"  // all | queue | favorites | artists | albums
     property string query: ""
     property bool mini: false
     property int drawer: 0           // 0 equaliser, 1 colour themes
@@ -94,13 +94,22 @@ PlasmoidItem {
 
     // What the library table shows
     readonly property var shown: {
-        var list = tracks.slice()
+        var list = listView === "queue" ? queue.slice() : tracks.slice()
         if (listView === "favorites") list = list.filter(t => (ratings[t.path] || 0) >= 4)
         var qq = query.trim().toLowerCase()
         if (qq.length) list = list.filter(t => (t.title + " " + t.artist + " " + t.album).toLowerCase().indexOf(qq) >= 0)
         if (listView === "artists") list.sort((a, b) => (a.artist + a.album + a.title).localeCompare(b.artist + b.album + b.title))
         if (listView === "albums") list.sort((a, b) => (a.album + a.title).localeCompare(b.album + b.title))
         return list
+    }
+
+    readonly property int favCount: tracks.filter(t => (ratings[t.path] || 0) >= 4).length
+    // how many songs each list on the left has
+    function navCount(id) {
+        if (id === "all" || id === "artists" || id === "albums") return tracks.length
+        if (id === "queue") return radioMode ? 0 : queue.length
+        if (id === "favorites") return favCount
+        return -1
     }
 
     // ---------------- engine plumbing ----------------
@@ -132,6 +141,7 @@ PlasmoidItem {
     }
 
     function loadLibrary() {
+        run("lagoon-engine music-dir", function (out) { root.musicDir = out.trim() })
         run("lagoon-engine scan " + (folder.length ? q(folder) : ""), function (out) {
             var list = []
             out.split("\n").forEach(function (l) {
@@ -204,7 +214,7 @@ PlasmoidItem {
                     break
                 case 7: if (typeof d === "number") root.volume = d; break
                 case 8: root.kbps = d ? Math.round(d / 1000) : 0; break
-                case 9: root.idle = d === true; break
+                case 9: root.idle = d === true; if (root.idle && !root.radioMode) { root.nowPath = ""; root.art = "" } break
                 case 10: if (typeof d === "number" && d >= 0 && d < root.queue.length) root.qIndex = d; break
                 }
             })
@@ -215,7 +225,8 @@ PlasmoidItem {
 
     function loadArt(path) {
         if (path.indexOf("://") > 0) { root.art = ""; return }
-        run("lagoon-engine art " + q(path), function (out) { root.art = out.trim() })
+        // only use the answer if that song is still the one playing
+        run("lagoon-engine art " + q(path), function (out) { if (root.nowPath === path) root.art = out.trim() })
     }
 
     function playQueue(list, i) {
@@ -446,6 +457,25 @@ PlasmoidItem {
     Timer { id: volSave; interval: 600; onTriggered: root.run("lagoon-engine set-pref volume " + Math.round(root.volume)) }
     Timer { id: eqApply; interval: 250; onTriggered: root.applyEq() }
     Timer { interval: 700; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.poll() }
+
+    // Keep the library in step with the music folder: songs dropped into it (from the desktop's
+    // Music shortcut, My Files, anywhere) show up by themselves, and deleted ones go away.
+    property string folderStamp: ""
+    property bool stampBusy: false
+    property string musicDir: ""
+    Timer {
+        interval: 3000; running: true; repeat: true
+        onTriggered: {
+            if (root.stampBusy) return
+            root.stampBusy = true
+            root.run("lagoon-engine stamp " + (root.folder.length ? root.q(root.folder) : ""), function (out) {
+                root.stampBusy = false
+                var s = out.trim()
+                if (root.folderStamp && s && s !== root.folderStamp) root.loadLibrary()
+                root.folderStamp = s
+            })
+        }
+    }
 
     Component.onCompleted: { run("lagoon-engine start"); loadPrefs(); refreshDevices(); radioStatus() }
 
@@ -689,18 +719,16 @@ PlasmoidItem {
                             Layout.fillHeight: true
                             spacing: 10
 
-                            Rectangle { // album art
+                            NowArt { // what's playing, kept up to date
                                 Layout.preferredWidth: 180; Layout.preferredHeight: 180
-                                radius: 10; clip: true
-                                gradient: Gradient {
-                                    GradientStop { position: 0.0; color: Qt.lighter(root.deep, 1.5) }
-                                    GradientStop { position: 1.0; color: Qt.darker(root.deep, 2.2) }
-                                }
-                                border.width: 1; border.color: "#80c8d2dc"
-                                Image { anchors.fill: parent; anchors.margins: 1; source: root.art ? "file://" + root.art : ""
-                                        fillMode: Image.PreserveAspectCrop; asynchronous: true; visible: status === Image.Ready }
-                                Rectangle { width: parent.width; height: parent.height * 0.4; radius: 10
-                                            gradient: Gradient { GradientStop { position: 0; color: "#50ffffff" } GradientStop { position: 1; color: "#00ffffff" } } }
+                                compact: true; corner: 10
+                                artPath: root.art
+                                songTitle: root.mTitle; songArtist: root.mArtist; songAlbum: root.mAlbum
+                                idle: root.idle; playing: !root.idle && !root.paused; live: root.radioMode
+                                progress: root.dur > 0 ? root.pos / root.dur : 0
+                                accent: root.glow
+                                onActivated: root.tab = 0
+                                onToggled: root.toggle()
                             }
 
                             PlasmaComponents.TextField {
@@ -717,7 +745,8 @@ PlasmoidItem {
                                     anchors.fill: parent; anchors.margins: 8; spacing: 2
                                     PlasmaComponents.Label { text: "PLAYLISTS"; color: root.text2; font.pixelSize: Kirigami.Theme.smallFont.pixelSize; font.letterSpacing: 1 }
                                     Repeater {
-                                        model: [ { id: "all", label: "Now Playing" }, { id: "favorites", label: "Favourites ★4+" },
+                                        model: [ { id: "all", label: "All songs" }, { id: "queue", label: "Now Playing" },
+                                                 { id: "favorites", label: "Favourites", tip: "Songs you gave 4 or 5 stars" },
                                                  { id: "label", label: "LIBRARY" },
                                                  { id: "artists", label: "Artists" }, { id: "albums", label: "Albums" } ]
                                         delegate: MouseArea {
@@ -728,6 +757,7 @@ PlasmoidItem {
                                             enabled: modelData.id !== "label"
                                             hoverEnabled: true
                                             onClicked: root.listView = modelData.id
+                                            PlasmaComponents.ToolTip { text: navItem.modelData.tip || ""; visible: !!navItem.modelData.tip && navItem.containsMouse }
                                             Rectangle {
                                                 anchors.fill: parent; radius: 6
                                                 visible: navItem.modelData.id === root.listView
@@ -741,6 +771,13 @@ PlasmoidItem {
                                                 color: navItem.modelData.id === "label" ? root.text2 : root.text1
                                                 font.pixelSize: navItem.modelData.id === "label" ? Kirigami.Theme.smallFont.pixelSize : Kirigami.Theme.defaultFont.pixelSize
                                                 font.letterSpacing: navItem.modelData.id === "label" ? 1 : 0
+                                            }
+                                            PlasmaComponents.Label {   // how many songs
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                anchors.right: parent.right; anchors.rightMargin: 8
+                                                visible: navItem.modelData.id === "all" || navItem.modelData.id === "queue" || navItem.modelData.id === "favorites"
+                                                text: root.navCount(navItem.modelData.id)
+                                                color: root.text2; font.pixelSize: Kirigami.Theme.smallFont.pixelSize
                                             }
                                         }
                                     }
@@ -796,14 +833,14 @@ PlasmoidItem {
                                         color: root.text1; font.pixelSize: 18; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignHCenter
                                     }
                                     PlasmaComponents.Label {
-                                        text: "Drag songs or album folders onto this window and they're added to your Music folder. (MP3, FLAC, Ogg, M4A, WAV, Opus and more.) Or choose another folder."
+                                        text: "Put songs in your Music folder (there's a shortcut to it on the desktop) or drag them onto this window. They show up here by themselves. MP3, FLAC, Ogg, M4A, WAV, Opus and more."
                                         color: root.text2; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
                                         Layout.fillWidth: true; Layout.maximumWidth: 460; Layout.alignment: Qt.AlignHCenter
                                     }
                                     RowLayout {
                                         Layout.alignment: Qt.AlignHCenter; spacing: 8
                                         PlasmaComponents.Button { text: "Open Music folder"; icon.name: "folder-music"
-                                            onClicked: root.run("sh -c 'mkdir -p \"$HOME/Music\" && xdg-open \"$HOME/Music\"'") }
+                                            onClicked: root.run("xdg-open " + root.q(root.musicDir || (root.folder || "")) ) }
                                         PlasmaComponents.Button { text: "Choose folder…"; onClicked: folderDialog.open() }
                                         PlasmaComponents.Button { text: "Look again"; icon.name: "view-refresh"; onClicked: root.loadLibrary() }
                                     }
@@ -863,7 +900,11 @@ PlasmoidItem {
                                         visible: table.count === 0
                                         horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
                                         color: root.text2
-                                        text: root.tracks.length ? "Nothing matches." : "No music yet. Put songs in your Music folder, or pick another folder in Devices."
+                                        text: root.query.trim().length ? "Nothing matches \u201c" + root.query.trim() + "\u201d."
+                                            : root.listView === "queue" ? (root.radioMode ? "The radio is playing. Songs you play from your library line up here."
+                                                                                          : "Nothing lined up yet. Double-click a song in All songs, and it and the songs after it line up here.")
+                                            : root.listView === "favorites" ? "No favourites yet. Give a song 4 or 5 stars (in the Rating column) and it shows up here."
+                                            : "No music yet. Put songs in your Music folder, or pick another folder in Devices."
                                     }
                                 }
                             }
@@ -875,13 +916,14 @@ PlasmoidItem {
                         visible: root.tab === 0
                         Layout.fillWidth: true; Layout.fillHeight: true; Layout.margins: 20
                         spacing: 24
-                        Rectangle {
-                            Layout.preferredWidth: 280; Layout.preferredHeight: 280; radius: 14; clip: true
-                            gradient: Gradient { GradientStop { position: 0; color: Qt.lighter(root.deep, 1.5) } GradientStop { position: 1; color: Qt.darker(root.deep, 2.2) } }
-                            border.width: 1; border.color: "#80c8d2dc"
-                            Image { anchors.fill: parent; anchors.margins: 1; source: root.art ? "file://" + root.art : ""; fillMode: Image.PreserveAspectCrop; visible: status === Image.Ready }
-                            Rectangle { width: parent.width; height: parent.height * 0.4; radius: 14
-                                        gradient: Gradient { GradientStop { position: 0; color: "#50ffffff" } GradientStop { position: 1; color: "#00ffffff" } } }
+                        NowArt {
+                            Layout.preferredWidth: 280; Layout.preferredHeight: 280
+                            corner: 14
+                            artPath: root.art
+                            songTitle: root.mTitle; songArtist: root.mArtist; songAlbum: root.mAlbum
+                            idle: root.idle; playing: !root.idle && !root.paused; live: root.radioMode
+                            accent: root.glow
+                            onToggled: root.toggle()
                         }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 6

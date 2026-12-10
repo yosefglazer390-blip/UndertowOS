@@ -23,7 +23,9 @@
 #   lagoon-engine eq-test               check the equaliser and print what mpv says
 #   lagoon-engine import [--play] PATH...  copy songs (and folders of songs) into your
 #                                       Music folder; --play then plays them
-#   lagoon-engine scan DIR              path<TAB>title<TAB>artist<TAB>album<TAB>seconds<TAB>kbps
+#   lagoon-engine scan [DIR]            path<TAB>title<TAB>artist<TAB>album<TAB>seconds<TAB>kbps
+#   lagoon-engine stamp [DIR]           a short code that changes when songs are added, removed or changed
+#   lagoon-engine music-dir             the folder Lagoon plays from (your Music folder unless you chose another)
 #   lagoon-engine art FILE              print a path to the album art (embedded or folder.jpg)
 #   lagoon-engine prefs | set-pref KEY VALUE
 #   lagoon-engine ratings | rate FILE STARS
@@ -120,10 +122,29 @@ status() {
   printf '{"request_id":14,"data":"%s","error":"success"}\n' "$(pref repeat all)"
 }
 
+# your Music folder (the system's name for it, which may be translated), made if missing
+my_music() {
+  m=$(xdg-user-dir MUSIC 2>/dev/null || true)
+  { [ -z "$m" ] || [ "$m" = "$HOME" ]; } && m="$HOME/Music"
+  mkdir -p "$m" 2>/dev/null
+  printf '%s\n' "$m"
+}
+# the folder Lagoon plays from: the one you chose, if it's still there; otherwise your Music folder
+music_dir() {
+  d=$(pref folder "")
+  [ -n "$d" ] && [ -d "$d" ] && { printf '%s\n' "$d"; return; }
+  my_music
+}
+
+stamp() {
+  dir="${1:-$(music_dir)}"
+  [ -d "$dir" ] || { echo none; return 0; }
+  find "$dir" -maxdepth 5 \( -type d -o -type f \( -iname '*.mp3' -o -iname '*.ogg' -o -iname '*.oga' -o -iname '*.opus' \
+       -o -iname '*.flac' -o -iname '*.m4a' -o -iname '*.aac' -o -iname '*.wav' \) \) -printf '%T@ %s %p\n' 2>/dev/null | md5sum | cut -c1-16
+}
+
 scan() {
-  dir="${1:-$HOME/Music}"
-  # the Music folder is where your library lives: make sure it's there
-  [ "$dir" = "$HOME/Music" ] && mkdir -p "$dir"
+  dir="${1:-$(music_dir)}"
   [ -d "$dir" ] || return 0
   index="$CACHE/tags.tsv"; touch "$index"
   find "$dir" -maxdepth 5 -type f \( -iname '*.mp3' -o -iname '*.ogg' -o -iname '*.oga' -o -iname '*.opus' \
@@ -178,8 +199,7 @@ apply_repeat() { # off | all | one
 }
 
 library_paths() {
-  dir=$(pref folder "$HOME/Music")
-  scan "$dir" | cut -f1
+  scan "$(music_dir)" | cut -f1
 }
 
 toggle() {
@@ -206,7 +226,7 @@ AUDIO='mp3|ogg|oga|opus|flac|m4a|aac|wav|wma|aiff|aif|ape|mka'
 
 import_songs() { # [--play] PATH...: copy songs into the music folder; print "N added, M already there"
   play=no; [ "$1" = --play ] && { play=yes; shift; }
-  dest=$(pref folder "$HOME/Music"); [ -n "$dest" ] || dest="$HOME/Music"
+  dest=$(music_dir)
   mkdir -p "$dest"
   added=0; had=0; list=$(mktemp)
   for src in "$@"; do
@@ -328,6 +348,8 @@ print(found ? "already" : "added");'
   scan) scan "$2" ;;
   import) shift; import_songs "$@" ;;
   art) art "$2" ;;
+  stamp) stamp "$2" ;;
+  music-dir) music_dir ;;
   prefs) cat "$PREFS" ;;
   set-pref) set_pref "$2" "$3" ;;
   ratings) cat "$RATINGS" ;;
