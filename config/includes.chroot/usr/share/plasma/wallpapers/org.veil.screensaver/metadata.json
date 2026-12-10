@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Description": "Undertow's moving scenes: Bubbles, Aurora, Jellyfish or Glass Ribbons. Used on the lock screen.",
+        "Icon": "preferences-desktop-screensaver",
+        "Id": "org.veil.screensaver",
+        "License": "GPL-3.0-or-later",
+        "Name": "Undertow Scenes",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

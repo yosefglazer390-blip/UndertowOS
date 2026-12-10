@@ -2,8 +2,8 @@
 # taskbar which app each window really is, so it shows the right icon and
 # groups the window with that app's pinned button.
 [General]
-count=9
-rules=undertow-shoreline,undertow-lagoon,undertow-guard,undertow-personalize,undertow-keys,undertow-chess,undertow-welcome,undertow-mesocyclone,undertow-paint
+count=11
+rules=undertow-shoreline,undertow-lagoon,undertow-guard,undertow-personalize,undertow-keys,undertow-chess,undertow-welcome,undertow-mesocyclone,undertow-paint,undertow-tidepool,undertow-screensaver
 
 [undertow-shoreline]
 Description=Undertow: Shoreline window
@@ -94,3 +94,33 @@ title=Seashell Paint
 titlematch=1
 desktopfile=org.veil.paint
 desktopfilerule=2
+
+[undertow-tidepool]
+Description=Undertow: Tide Pool window
+wmclass=plasmawindowed
+wmclassmatch=2
+wmclasscomplete=false
+title=Tide Pool
+titlematch=1
+desktopfile=org.veil.tidepool
+desktopfilerule=2
+
+[undertow-screensaver]
+Description=Undertow: the screensaver fills the screen, on top of everything
+wmclass=plasmawindowed
+wmclassmatch=2
+wmclasscomplete=false
+title=Undertow Screensaver
+titlematch=1
+fullscreen=true
+fullscreenrule=2
+above=true
+aboverule=2
+noborder=true
+noborderrule=2
+skiptaskbar=true
+skiptaskbarrule=2
+skippager=true
+skippagerrule=2
+skipswitcher=true
+skipswitcherrule=2

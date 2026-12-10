@@ -55,7 +55,7 @@ for i, name in enumerate(SLIDES, 1):
     cover(src, 1280, 720).save(os.path.join(OUT, "slides", f"{i}.jpg"), quality=80, optimize=True)
 
 # the app icons the slides show
-for n in ["web-browser", "torbrowser", "org.veil.shoreline", "multimedia-audio-player", "org.veil.chess", "org.veil.keys",
+for n in ["web-browser", "torbrowser", "org.veil.shoreline", "multimedia-audio-player", "org.veil.chess", "org.veil.keys", "org.veil.tidepool", "org.veil.treasurechest",
           "veil-flash", "preferences-desktop", "org.kde.discover", "veil-my-files"]:
     shutil.copy(os.path.join(ICONS, n + ".png"), os.path.join(OUT, "icons", n + ".png"))
 Image.open(f"{TMP}/logo512.png").resize((256, 256), Image.LANCZOS).save(os.path.join(OUT, "icons", "undertow.png"))

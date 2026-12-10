@@ -615,7 +615,10 @@ PlasmoidItem {
                                         { icon: "org.veil.shoreline", name: "Shoreline", what: "Chat with friends directly, through Tor" },
                                         { icon: "org.veil.chess", name: "Reef Chess", what: "Chess with a coach that spots your blunders" },
                                         { icon: "org.veil.keys", name: "Coral Keys", what: "A piano with a sequencer for your own songs" },
+                                        { icon: "org.veil.tidepool", name: "Tide Pool", what: "Sixteen games, from Solitaire to Pinball" },
+                                        { icon: "org.veil.paint", name: "Seashell Paint", what: "Draw and paint, or try Tux Paint" },
                                         { icon: "security-high", name: "Undertow Guard", what: "Checks your computer is safe and up to date" },
+                                        { icon: "org.veil.treasurechest", name: "Treasure Chest", what: "Keeps your passwords locked in an encrypted file" },
                                         { icon: "preferences-desktop", name: "Personalize", what: "Themes, wallpapers, sounds and updates" }
                                     ]
                                     RowLayout {

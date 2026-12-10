@@ -33,6 +33,7 @@ breeze-icon-theme
 # --- Undertow look ---
 qt-style-kvantum
 qt-style-kvantum-themes
+plasma5-integration
 plymouth
 plymouth-themes
 plymouth-label
@@ -47,7 +48,7 @@ webext-ublock-origin-firefox
 
 unattended-upgrades
 mat2
-keepassxc
+keepassxc-full
 # Undertow Guard: USB guard, app sandboxes, system-file check, security audit
 usbguard
 firejail
@@ -131,3 +132,4 @@ xdg-user-dirs
 # Tux Paint, the drawing program for kids (alongside Undertow's own Seashell Paint)
 tuxpaint
 tuxpaint-stamps-default
+swayidle

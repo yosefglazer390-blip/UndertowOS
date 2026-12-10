@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Undertow screensaver
+Comment=Starts the screensaver when the computer has been idle for a while
+Exec=undertow-screensaver watch
+Icon=preferences-desktop-screensaver
+NoDisplay=true
+X-KDE-autostart-phase=2
+OnlyShowIn=KDE;

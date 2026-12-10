@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tide Pool</title>
+<style>
+  html, body { margin:0; height:100%; background:#030c14; overflow:hidden; }
+  canvas { display:block; width:100vw; height:100vh; outline:none; }
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0"></canvas>
+<script>
+/*ARCADE*/
+</script>
+<script>
+(function () {
+  var SOUNDS = /*SOUNDS*/;
+  var cv = document.getElementById("c"), ctx = cv.getContext("2d"), dpr = 1;
+  var ac = null, bufs = {}, muted = false;
+  function audio() {
+    if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)() } catch (e) { return null } }
+    if (ac.state === "suspended") ac.resume();
+    return ac;
+  }
+  function decode(name) {
+    var a = audio(); if (!a || bufs[name] || !SOUNDS[name]) return;
+    bufs[name] = "loading";
+    var bin = atob(SOUNDS[name]), u = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    a.decodeAudioData(u.buffer, function (b) { bufs[name] = b }, function () { bufs[name] = null });
+  }
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem("tidepool") || "{}") } catch (e) { store = {} }
+  var host = {
+    sound: function (name) {
+      if (muted) return; var a = audio(); if (!a) return;
+      var b = bufs[name]; if (!b || b === "loading") { decode(name); return }
+      var s = a.createBufferSource(); s.buffer = b; s.connect(a.destination); s.start();
+    },
+    load: function (k, d) { return store.hasOwnProperty(k) ? store[k] : d },
+    save: function (k, v) { store[k] = v; try { localStorage.setItem("tidepool", JSON.stringify(store)) } catch (e) {} }
+  };
+  var app = new Arcade(host);
+  window.__app = app;
+  function size() {
+    dpr = window.devicePixelRatio || 1;
+    cv.width = Math.round(cv.clientWidth * dpr); cv.height = Math.round(cv.clientHeight * dpr);
+    app.dirty = true;
+  }
+  window.addEventListener("resize", size); size();
+  function xy(e) { var r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr] }
+  cv.addEventListener("contextmenu", function (e) { e.preventDefault() });
+  cv.addEventListener("pointerdown", function (e) {
+    cv.focus(); audio(); for (var n in SOUNDS) decode(n);
+    var p = xy(e); app.press(p[0], p[1], e.button);
+  });
+  window.addEventListener("pointerup", function (e) { var p = xy(e); app.release(p[0], p[1], e.button) });
+  cv.addEventListener("pointermove", function (e) { var p = xy(e); app.move(p[0], p[1]) });
+  cv.addEventListener("pointerleave", function () { app.move(-9999, -9999) });
+  var NAMES = { ArrowLeft: "Left", ArrowRight: "Right", ArrowUp: "Up", ArrowDown: "Down", " ": "Space", Enter: "Enter", Escape: "Escape", Backspace: "Backspace", Shift: "Shift", Control: "Ctrl" };
+  window.addEventListener("keydown", function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) { if (e.key === "Control") app.key("Ctrl"); return }
+    var k = NAMES[e.key] || (e.key.length === 1 ? e.key.toLowerCase() : null);
+    if (!k) return;
+    e.preventDefault(); audio(); app.key(k);
+  });
+  window.addEventListener("keyup", function (e) {
+    var k = NAMES[e.key] || (e.key.length === 1 ? e.key.toLowerCase() : null);
+    if (k) app.keyUp(k);
+  });
+  window.addEventListener("blur", function () { ["Left", "Right", "Up", "Down", "Space", "a", "d", "w", "s"].forEach(function (k) { app.keyUp(k) }) });
+  var last = performance.now();
+  function frame(now) {
+    var dt = (now - last) / 1000; last = now;
+    if (app.tick(dt)) app.draw(ctx, cv.width, cv.height);
+    requestAnimationFrame(frame);
+  }
+  app.draw(ctx, cv.width, cv.height);
+  requestAnimationFrame(frame);
+  cv.focus();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Tide Pool: Undertow's games (Solitaire, Sea Mines, Sudoku, Shell Match, Coral Stack, Eel,
+# Reef Breaker, Deep Drift, Four in a Row, Checkers, Pearls, Word Reef, 2048,
+# Memory Shells, Bubble Burst and Pinball).
+exec plasmawindowed org.veil.tidepool "$@"

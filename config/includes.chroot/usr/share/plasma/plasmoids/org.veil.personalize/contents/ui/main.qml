@@ -440,6 +440,19 @@ PlasmoidItem {
                             }
                         }
                         Pill { label: "Choose your own picture…"; onPicked: pictureDialog.open() }
+
+                        SectionTitle { text: "Screensaver"; Layout.topMargin: 14 }
+                        Choice { title: "Screensaver"; hint: "Starts when you leave the computer alone, and shows behind the lock screen"; key: "screensaver"
+                            options: [{ v: "bubbles", label: "Bubbles" }, { v: "aurora", label: "Aurora" }, { v: "jelly", label: "Jellyfish" },
+                                      { v: "ribbons", label: "Glass Ribbons" }, { v: "random", label: "Mix them up" }, { v: "off", label: "Off" }] }
+                        Choice { title: "Start after"; key: "screensaver-wait"
+                            options: [{ v: "1", label: "1 minute" }, { v: "3", label: "3 minutes" }, { v: "5", label: "5 minutes" }, { v: "10", label: "10 minutes" }, { v: "30", label: "30 minutes" }] }
+                        Choice { title: "Clock"; hint: "The time and date in the corner"; key: "screensaver-clock"
+                            options: [{ v: "on", label: "Show" }, { v: "off", label: "Hide" }] }
+                        Choice { title: "Lock screen"; hint: "The same moving scene behind the password box"; key: "screensaver-lock"
+                            options: [{ v: "on", label: "Moving scene" }, { v: "off", label: "Wallpaper picture" }] }
+                        Pill { label: "▶ Try it now (move the mouse to stop)"; enabled: root.s["screensaver"] !== "off"; opacity: enabled ? 1 : 0.5
+                               onPicked: exec.run("veil-settings screensaver-preview") }
                     }
 
                     // ---------- Taskbar & Desktop ----------

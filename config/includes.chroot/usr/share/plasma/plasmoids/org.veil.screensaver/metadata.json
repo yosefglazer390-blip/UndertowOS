@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "Miscellaneous",
+        "Description": "Undertow's screensaver: Bubbles, Aurora, Jellyfish or Glass Ribbons",
+        "Icon": "preferences-desktop-screensaver",
+        "Id": "org.veil.screensaver",
+        "License": "GPL-3.0-or-later",
+        "Name": "Undertow Screensaver",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

@@ -280,6 +280,7 @@ get_all() {
   echo "lagoon-size=$(recall lagoon-size library)"
   echo "terminal=$(recall terminal glass)"
   if [ -e "$VEIL/hello-off" ]; then echo "terminal-banner=off"; else echo "terminal-banner=on"; fi
+  undertow-screensaver get 2>/dev/null
 }
 
 reset_all() {
@@ -289,6 +290,8 @@ reset_all() {
   set_startup_music default; set_lagoon_size library
   set_terminal glass; set_terminal_banner on
   set_wallpaper /usr/share/wallpapers/VeilSlate
+  undertow-screensaver set screensaver bubbles; undertow-screensaver set screensaver-wait 3
+  undertow-screensaver set screensaver-clock on; undertow-screensaver set screensaver-lock on
 }
 
 case "$1" in
@@ -310,6 +313,9 @@ case "$1" in
   lagoon-size) set_lagoon_size "$2" ;;
   terminal) set_terminal "$2" ;;
   terminal-banner) set_terminal_banner "$2" ;;
+  screensaver|screensaver-wait|screensaver-clock|screensaver-lock|screensaver-logo|screensaver-amount)
+    undertow-screensaver set "$1" "$2" ;;
+  screensaver-preview) undertow-screensaver start --anyway ;;
   reset) reset_all ;;
   ""|-h|--help|help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) echo "veil-settings: unknown setting '$1' (try: veil-settings help)" >&2; exit 2 ;;

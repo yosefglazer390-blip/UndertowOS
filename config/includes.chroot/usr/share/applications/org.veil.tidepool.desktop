@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Tide Pool
+GenericName=Games
+Comment=Sixteen games: Solitaire, Sudoku, Minesweeper, Mahjong, block stacking, Snake, Breakout, Checkers, Reversi, Pinball and more
+Exec=tide-pool
+Icon=org.veil.tidepool
+Terminal=false
+Categories=Game;ArcadeGame;BoardGame;CardGame;LogicGame;
+Keywords=games;solitaire;sudoku;minesweeper;mahjong;tetris;snake;breakout;checkers;reversi;othello;2048;memory;pinball;word search;bubble;

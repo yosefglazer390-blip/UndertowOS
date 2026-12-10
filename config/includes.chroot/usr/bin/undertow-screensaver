@@ -1,0 +1,96 @@
+#!/bin/sh
+# Undertow's screensaver.
+#   undertow-screensaver get              print the settings (KEY=VALUE)
+#   undertow-screensaver set KEY VALUE    change one:
+#        screensaver        bubbles | aurora | jelly | ribbons | random | off
+#        screensaver-wait   minutes of no use before it starts (1-60)
+#        screensaver-clock  on | off       show the time and date
+#        screensaver-lock   on | off       show the same scene behind the lock screen
+#   undertow-screensaver start            show it now (what the idle watcher runs)
+#   undertow-screensaver stop             close it
+#   undertow-screensaver if-locked-stop   close it if the lock screen has come on (it shows
+#                                         the same scene, so there's nothing to come back to)
+#   undertow-screensaver watch            wait for the computer to be idle, then start it
+#                                         (runs at login; restarted when settings change)
+#   undertow-screensaver apply            put the settings in place (lock screen, watcher)
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/undertow/screensaver.conf"
+NAME="org.veil.screensaver"
+
+get() { v=$(grep "^$1=" "$CONF" 2>/dev/null | tail -n1 | cut -d= -f2-); [ -n "$v" ] && echo "$v" || echo "$2"; }
+put() {
+  mkdir -p "$(dirname "$CONF")"; touch "$CONF"
+  grep -v "^$1=" "$CONF" > "$CONF.tmp" || true
+  echo "$1=$2" >> "$CONF.tmp"; mv "$CONF.tmp" "$CONF"
+}
+
+kw() { command -v kwriteconfig6 >/dev/null 2>&1 && kwriteconfig6 "$@"; }
+
+# the lock screen shows the chosen scene (or the normal wallpaper picture)
+apply_lock() {
+  scene=$(get screensaver bubbles)
+  if [ "$(get screensaver-lock on)" = on ] && [ "$scene" != off ]; then
+    kw --file kscreenlockerrc --group Greeter --key WallpaperPlugin "$NAME"
+    kw --file kscreenlockerrc --group Greeter --group Wallpaper --group "$NAME" --group General --key Scene "$scene"
+  else
+    kw --file kscreenlockerrc --group Greeter --key WallpaperPlugin org.kde.image
+  fi
+}
+
+restart_watch() {
+  pkill -u "$(id -u)" -f "undertow-screensaver watch" 2>/dev/null
+  pkill -u "$(id -u)" -x swayidle 2>/dev/null
+  if [ "$(get screensaver bubbles)" != off ]; then
+    setsid "$0" watch >/dev/null 2>&1 < /dev/null &
+  fi
+}
+
+running() { pgrep -u "$(id -u)" -f "plasmawindowed $NAME" >/dev/null 2>&1; }
+
+case "$1" in
+  get)
+    echo "screensaver=$(get screensaver bubbles)"
+    echo "screensaver-wait=$(get screensaver-wait 3)"
+    echo "screensaver-clock=$(get screensaver-clock on)"
+    echo "screensaver-lock=$(get screensaver-lock on)"
+    echo "screensaver-logo=$(get screensaver-logo on)"
+    echo "screensaver-amount=$(get screensaver-amount 55)"
+    ;;
+  set)
+    key="$2"; val="$3"
+    case "$key" in
+      screensaver) case "$val" in bubbles|aurora|jelly|ribbons|random|off) ;; *) echo "screensaver: bubbles|aurora|jelly|ribbons|random|off" >&2; exit 2 ;; esac ;;
+      screensaver-wait) case "$val" in ''|*[!0-9]*) echo "screensaver-wait: minutes, 1-60" >&2; exit 2 ;; esac
+                        [ "$val" -ge 1 ] && [ "$val" -le 60 ] || { echo "screensaver-wait: minutes, 1-60" >&2; exit 2; } ;;
+      screensaver-clock|screensaver-lock|screensaver-logo) case "$val" in on|off) ;; *) echo "$key: on|off" >&2; exit 2 ;; esac ;;
+      screensaver-amount) case "$val" in ''|*[!0-9]*) echo "screensaver-amount: 10-100" >&2; exit 2 ;; esac ;;
+      *) echo "undertow-screensaver: unknown setting $key" >&2; exit 2 ;;
+    esac
+    put "$key" "$val"
+    apply_lock; restart_watch
+    ;;
+  apply) apply_lock; restart_watch ;;
+  start)
+    [ "$(get screensaver bubbles)" = off ] && [ "$2" != --anyway ] && exit 0
+    running && exit 0
+    # not over a locked screen
+    if command -v qdbus6 >/dev/null 2>&1; then
+      [ "$(qdbus6 org.freedesktop.ScreenSaver /ScreenSaver GetActive 2>/dev/null)" = true ] && exit 0
+    fi
+    setsid plasmawindowed "$NAME" >/dev/null 2>&1 < /dev/null &
+    ;;
+  if-locked-stop)
+    if [ "$(qdbus6 org.freedesktop.ScreenSaver /ScreenSaver GetActive 2>/dev/null)" = true ]; then
+      pkill -u "$(id -u)" -f "plasmawindowed $NAME" 2>/dev/null
+    fi
+    exit 0 ;;
+  stop) pkill -u "$(id -u)" -f "plasmawindowed $NAME" 2>/dev/null; exit 0 ;;
+  watch)
+    [ "$(get screensaver bubbles)" = off ] && exit 0
+    command -v swayidle >/dev/null 2>&1 || { echo "undertow-screensaver: swayidle is missing" >&2; exit 1; }
+    secs=$(( $(get screensaver-wait 3) * 60 ))
+    # swayidle hears from KWin when the computer is idle (and not while a video or a
+    # presentation is keeping the screen awake)
+    exec swayidle -w timeout "$secs" "$0 start" resume "$0 stop"
+    ;;
+  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

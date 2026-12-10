@@ -4,5 +4,14 @@ Timeout=5
 LockGrace=10
 LockOnResume=true
 
+# Undertow: the lock screen shows the same moving scene as the screensaver
+# (change it in Personalize → Wallpaper → Screensaver). With the scene off, it shows
+# the picture below.
+[Greeter]
+WallpaperPlugin=org.veil.screensaver
+
+[Greeter][Wallpaper][org.veil.screensaver][General]
+Scene=bubbles
+
 [Greeter][Wallpaper][org.kde.image][General]
 Image=file:///usr/share/wallpapers/VeilSlate/

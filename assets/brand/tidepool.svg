@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Tide Pool: a glossy rock pool with a game pad's buttons as pebbles and a little star -->
+  <defs>
+    <radialGradient id="water" cx="0.42" cy="0.35" r="0.75">
+      <stop offset="0" stop-color="#9ff3ff"/>
+      <stop offset="0.45" stop-color="#2bb5e6"/>
+      <stop offset="1" stop-color="#0a4f7a"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e9dcc2"/>
+      <stop offset="1" stop-color="#8a7656"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="pa" cx="0.35" cy="0.3" r="0.8"><stop offset="0" stop-color="#ffd0dc"/><stop offset="0.6" stop-color="#ff5a7a"/><stop offset="1" stop-color="#a3203c"/></radialGradient>
+    <radialGradient id="pb" cx="0.35" cy="0.3" r="0.8"><stop offset="0" stop-color="#fff4c2"/><stop offset="0.6" stop-color="#ffcf3a"/><stop offset="1" stop-color="#a87a00"/></radialGradient>
+    <radialGradient id="pc" cx="0.35" cy="0.3" r="0.8"><stop offset="0" stop-color="#d2ffe6"/><stop offset="0.6" stop-color="#3fdc8a"/><stop offset="1" stop-color="#11804a"/></radialGradient>
+    <radialGradient id="pd" cx="0.35" cy="0.3" r="0.8"><stop offset="0" stop-color="#e6dcff"/><stop offset="0.6" stop-color="#9a7cff"/><stop offset="1" stop-color="#4a2ea8"/></radialGradient>
+    <linearGradient id="star" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb08a"/><stop offset="1" stop-color="#e2553a"/></linearGradient>
+  </defs>
+  <ellipse cx="128" cy="140" rx="116" ry="100" fill="#000" opacity="0.25"/>
+  <ellipse cx="128" cy="130" rx="116" ry="100" fill="url(#rim)" stroke="#5a4a33" stroke-width="3"/>
+  <ellipse cx="128" cy="130" rx="96" ry="80" fill="url(#water)" stroke="#06324d" stroke-width="2"/>
+  <!-- ripples -->
+  <ellipse cx="96" cy="150" rx="40" ry="16" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="3"/>
+  <ellipse cx="96" cy="150" rx="22" ry="8" fill="none" stroke="#ffffff" stroke-opacity="0.3" stroke-width="2.5"/>
+  <!-- four pebbles like a game pad's buttons -->
+  <circle cx="170" cy="104" r="17" fill="url(#pb)" stroke="#6b4e00" stroke-width="1.5"/>
+  <circle cx="196" cy="130" r="17" fill="url(#pa)" stroke="#6b1426" stroke-width="1.5"/>
+  <circle cx="144" cy="130" r="17" fill="url(#pd)" stroke="#2c1a6b" stroke-width="1.5"/>
+  <circle cx="170" cy="156" r="17" fill="url(#pc)" stroke="#0b4f2e" stroke-width="1.5"/>
+  <g fill="#ffffff" opacity="0.8">
+    <ellipse cx="165" cy="97" rx="8" ry="5"/><ellipse cx="191" cy="123" rx="8" ry="5"/><ellipse cx="139" cy="123" rx="8" ry="5"/><ellipse cx="165" cy="149" rx="8" ry="5"/>
+  </g>
+  <!-- a starfish -->
+  <path d="M78 86 L85 104 L104 104 L89 115 L95 134 L78 122 L61 134 L67 115 L52 104 L71 104 Z" fill="url(#star)" stroke="#9a2e1c" stroke-width="2" stroke-linejoin="round"/>
+  <g fill="#ffe2d4"><circle cx="78" cy="104" r="2.5"/><circle cx="78" cy="113" r="2.5"/><circle cx="86" cy="111" r="2"/><circle cx="70" cy="111" r="2"/><circle cx="78" cy="96" r="2"/></g>
+  <!-- glass shine over the pool -->
+  <path d="M40 112 C 50 62, 110 44, 170 54 C 140 60, 90 74, 60 118 Z" fill="url(#gloss)" opacity="0.7"/>
+</svg>

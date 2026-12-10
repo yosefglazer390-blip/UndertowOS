@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "Miscellaneous",
+        "Description": "Tide Pool: sixteen games, from Solitaire and Sudoku to Pinball",
+        "Icon": "org.veil.tidepool",
+        "Id": "org.veil.tidepool",
+        "License": "GPL-3.0-or-later",
+        "Name": "Tide Pool",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
