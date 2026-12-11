@@ -5,11 +5,11 @@ MimeType=image/*;application/pdf;audio/*;video/*;application/epub+zip;applicatio
 Actions=veilRemoveMetadata;veilShowMetadata;
 X-KDE-Priority=TopLevel
 X-KDE-Submenu=Hidden info
-Icon=edit-clear
+Icon=org.veil.scrubber
 
 [Desktop Action veilRemoveMetadata]
 Name=Remove hidden info (location, camera, author)…
-Icon=edit-clear
+Icon=org.veil.scrubber
 Exec=undertow-scrub %F
 
 [Desktop Action veilShowMetadata]

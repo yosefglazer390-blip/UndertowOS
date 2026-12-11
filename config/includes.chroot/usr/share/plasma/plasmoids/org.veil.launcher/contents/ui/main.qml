@@ -33,7 +33,14 @@ PlasmoidItem {
         "org.kde.dolphin.desktop": "My Files", "org.kde.gwenview.desktop": "Image Viewer", "org.kde.ark.desktop": "Archives",
         "org.kde.kwrite.desktop": "Text Editor", "org.kde.kate.desktop": "Code Editor", "org.kde.konsole.desktop": "Terminal",
         "org.kde.spectacle.desktop": "Screenshot", "mpv.desktop": "Video Player", "org.kde.kcalc.desktop": "Calculator",
-        "org.kde.discover.desktop": "App Store", "systemsettings.desktop": "System Settings", "org.kde.kinfocenter.desktop": "System Info"
+        "org.kde.discover.desktop": "App Store", "systemsettings.desktop": "System Settings", "org.kde.kinfocenter.desktop": "System Info",
+        "org.kde.drkonqi.coredump.gui.desktop": "Crash Reports"
+    })
+    // Icons chosen here by menu entry, for apps whose own entry asks for a name the icon set may not have
+    readonly property var iconFor: ({
+        "org.kde.kate.desktop": "kate", "org.kde.kwrite.desktop": "accessories-text-editor", "kvantummanager.desktop": "kvantum",
+        "lynis.desktop": "org.veil.lynis", "org.kde.spectacle.desktop": "spectacle", "org.kde.ark.desktop": "ark",
+        "org.kde.gwenview.desktop": "org.kde.gwenview", "vim.desktop": "gvim", "gvim.desktop": "gvim"
     })
     // Left out of "All apps" (still found by searching): copies of Undertow's own apps and technical tools
     readonly property var tucked: [
@@ -83,7 +90,7 @@ PlasmoidItem {
                     var f = line.split("\t")
                     if (f.length < 2 || !f[1]) return
                     var id = f[0].split("/").pop()
-                    list.push({ path: f[0], name: root.plainNames[id] || f[1], realName: f[1], icon: f[2] || "application-x-executable",
+                    list.push({ path: f[0], name: root.plainNames[id] || f[1], realName: f[1], icon: root.iconFor[id] || f[2] || "application-x-executable",
                                 desc: f[3] || "", id: id, group: root.groupFor(f[4], id) })
                 })
                 root.apps = list
@@ -348,7 +355,7 @@ PlasmoidItem {
                         { divider: true },
                         { label: "App Store", icon: "system-software-install", cmd: "plasma-discover" },
                         { label: "Personalize", icon: "preferences-desktop",     cmd: "veil-personalize" },
-                        { label: "Undertow Guard", icon: "security-high",           cmd: "veil-guard" },
+                        { label: "Undertow Guard", icon: "org.veil.guard",           cmd: "veil-guard" },
                         { label: "Settings",  icon: "preferences-system",      cmd: "systemsettings" }
                     ]
                     delegate: MouseArea {

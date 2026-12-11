@@ -6,14 +6,14 @@
   <action id="org.veil.guard.on">
     <description>Turn on an Undertow Guard protection</description>
     <message>Turn on an Undertow Guard protection</message>
-    <icon_name>security-high</icon_name>
+    <icon_name>org.veil.guard</icon_name>
     <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/veil/guard-on</annotate>
   </action>
   <action id="org.veil.guard.audit">
     <description>Run the Undertow Guard security audit</description>
     <message>Run the security audit (it only reads, it changes nothing)</message>
-    <icon_name>security-high</icon_name>
+    <icon_name>org.veil.guard</icon_name>
     <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/veil/guard-audit</annotate>
   </action>

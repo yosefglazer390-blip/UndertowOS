@@ -15,7 +15,7 @@ PlasmoidItem {
     readonly property bool abyss: Kirigami.Theme.backgroundColor.hslLightness < 0.06
     function tone(g, a) { return abyss ? a : g }
     preferredRepresentation: fullRepresentation
-    Plasmoid.icon: "security-high"
+    Plasmoid.icon: "org.veil.guard"
 
     readonly property color text1: "#e8edf2"
     readonly property color text2: "#a3b1c0"
@@ -199,7 +199,7 @@ PlasmoidItem {
             // ----- header -----
             RowLayout {
                 Layout.fillWidth: true; spacing: 14
-                Kirigami.Icon { source: "security-high"; Layout.preferredWidth: 52; Layout.preferredHeight: 52 }
+                Kirigami.Icon { source: "org.veil.guard"; Layout.preferredWidth: 52; Layout.preferredHeight: 52 }
                 ColumnLayout {
                     spacing: 0; Layout.fillWidth: true
                     PlasmaComponents.Label { text: "Undertow Guard"; color: root.text1; font.pixelSize: 26; font.family: "Varela Round" }

@@ -279,7 +279,7 @@ PlasmoidItem {
             PlasmaComponents.Button {
                 Layout.fillWidth: true
                 visible: root.mode === "session"
-                icon.name: "dialog-warning"
+                icon.name: "org.veil.unsafe-browser"
                 text: "Sign in to Wi-Fi (Unsafe Browser)"
                 onClicked: { exec.run("veil-unsafe-browser"); root.expanded = false }
             }

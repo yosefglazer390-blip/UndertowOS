@@ -30,7 +30,8 @@ ICON_NAMES = {
     "files":      ["system-file-manager", "org.kde.dolphin"],
     "user":       ["user-identity", "system-users", "preferences-system-users"],
     "documents":  ["folder-documents", "x-office-document"],
-    "pictures":   ["folder-pictures", "org.kde.gwenview", "image-viewer"],
+    "pictures":   ["folder-pictures"],
+    "imageviewer": ["org.kde.gwenview", "image-viewer", "gwenview"],
     "music":      ["multimedia-audio-player", "org.veil.lagoon", "org.kde.elisa", "folder-music"],
     "media":      ["multimedia-video-player", "org.kde.dragonplayer", "folder-videos", "vlc", "mpv"],
     "browser":    ["web-browser", "org.veil.browser", "firefox-esr", "firefox"],
@@ -41,7 +42,7 @@ ICON_NAMES = {
     "trash":      ["user-trash", "user-trash-full"],
     "settings":   ["preferences-desktop", "configure", "preferences-other"],
     "console":    ["utilities-terminal", "org.kde.konsole", "terminal"],
-    "texteditor": ["accessories-text-editor", "org.kde.kate", "org.kde.kwrite", "text-editor"],
+    "texteditor": ["accessories-text-editor", "org.kde.kwrite", "text-editor"],
     "appstore":   ["system-software-install", "plasmadiscover", "org.kde.discover"],
     "calendar":   ["office-calendar", "org.kde.korganizer", "x-office-calendar"],
     "myfiles":    ["veil-my-files"],
@@ -54,6 +55,17 @@ ICON_NAMES = {
     "paint":      ["org.veil.paint"],
     "tidepool":   ["org.veil.tidepool"],
     "treasurechest": ["org.veil.treasurechest", "keepassxc"],
+    "archives":   ["ark", "org.kde.ark"],
+    "guard":      ["org.veil.guard"],
+    "scrubber":   ["org.veil.scrubber"],
+    "vim":        ["gvim", "vim"],
+    "vault":      ["org.veil.vault"],
+    "unsafebrowser": ["org.veil.unsafe-browser"],
+    "kate":       ["kate", "org.kde.kate"],
+    "kvantum":    ["kvantum", "kvantummanager"],
+    "lynis":      ["lynis", "org.veil.lynis"],
+    "spectacle":  ["spectacle", "org.kde.spectacle"],
+    "crashes":    ["tools-report-bug", "org.kde.drkonqi", "drkonqi", "org.kde.drkonqi.coredump.gui"],
     "orb":        ORB_NAMES,      # the glowing Ω ring: Start button, installer, distro logo
 }
 SIZES = [256, 128, 64, 48, 32, 22]
@@ -88,7 +100,10 @@ def icon_theme():
         dirs.append((f"{size}x{size}/apps", size, "Fixed"))
         for src, names in ICON_NAMES.items():
             tile = square(Image.open(SRC_ICONS / f"{src}.png").convert("RGBA"))
-            tile.resize((size, size), Image.LANCZOS).save(d / f"{names[0]}.png")
+            first = d / f"{names[0]}.png"
+            if first.is_symlink():          # it used to be another icon's alias: don't write through it
+                first.unlink()
+            tile.resize((size, size), Image.LANCZOS).save(first)
             for alias in names[1:]:
                 link(f"{names[0]}.png", d / f"{alias}.png")
 
