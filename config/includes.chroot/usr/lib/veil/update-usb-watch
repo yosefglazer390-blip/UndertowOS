@@ -1,0 +1,189 @@
+#!/usr/bin/python3
+"""update-usb-watch: notice an Undertow update on a USB stick and offer to install it.
+
+Runs in the background after login (autostart). When a USB drive appears:
+  * if it's already open (mounted), it looks on it for an update newer than this Undertow;
+  * if not, it opens it read-only just long enough to look, and closes it again if there's
+    nothing there. It never does this while the screen is locked, and only for the kinds of
+    drive people use to carry files (FAT, exFAT, NTFS).
+If it finds one, a notification offers to install it. "Not now" means it won't ask again
+about that version (until the stick is plugged in again).
+"""
+import json, os, re, subprocess, sys, threading, time
+
+KINDS = {"vfat", "exfat", "ntfs", "ntfs3"}
+POLL = 3
+
+
+def run(cmd, timeout=20):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def screen_locked():
+    for tool in ("qdbus6", "qdbus"):
+        r = run([tool, "org.freedesktop.ScreenSaver", "/ScreenSaver", "GetActive"], 5)
+        if r is not None and r.returncode == 0:
+            return r.stdout.strip() == "true"
+    return False
+
+
+def usb_drives():
+    """{device path: [mount points]} for removable USB filesystems we can read."""
+    r = run(["lsblk", "-J", "-o", "PATH,TRAN,HOTPLUG,RM,FSTYPE,MOUNTPOINTS,TYPE"], 10)
+    if r is None or r.returncode != 0:
+        return {}
+    try:
+        tree = json.loads(r.stdout)["blockdevices"]
+    except (ValueError, KeyError):
+        return {}
+    out = {}
+
+    def walk(devs, usb):
+        for d in devs or []:
+            is_usb = usb or d.get("tran") == "usb" or bool(d.get("hotplug")) or bool(d.get("rm"))
+            if is_usb and (d.get("fstype") or "") in KINDS:
+                out[d["path"]] = [m for m in (d.get("mountpoints") or []) if m]
+            walk(d.get("children"), is_usb)
+    walk(tree, False)
+    return out
+
+
+def find_update(mount):
+    r = run(["undertow-update", "find", mount], 30)
+    if r is None or r.returncode != 0:
+        return None
+    info = dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
+    return info if info.get("file") else None
+
+
+def notify(title, body, icon="veil-orb", replace=None, actions=()):
+    cmd = ["notify-send", "-a", "Undertow", "-i", icon, "-p"]
+    if replace:
+        cmd += ["-r", str(replace)]
+    for key, label in actions:
+        cmd += ["-A", f"{key}={label}"]
+    cmd += [title, body]
+    return cmd
+
+
+class Watcher:
+    def __init__(self):
+        self.looked = set()        # (device, mount point) already searched
+        self.ours = set()          # devices we opened read-only ourselves
+        self.offered = set()       # versions offered since that stick went in
+        self.busy = False
+
+    def tick(self):
+        drives = usb_drives()
+        # a stick that's gone: forget it, so plugging it back in asks again
+        for dev in list(self.ours):
+            if dev not in drives:
+                self.ours.discard(dev)
+        self.looked = {x for x in self.looked if x[0] in drives}
+        if not drives:
+            self.offered.clear()
+        if self.busy:
+            return
+        for dev, mounts in drives.items():
+            if not mounts:
+                if any(x[0] == dev for x in self.looked) or screen_locked():
+                    continue
+                m = self.peek(dev)
+                if m:
+                    mounts = [m]
+                else:
+                    self.looked.add((dev, ""))
+                    continue
+            for m in mounts:
+                if (dev, m) in self.looked:
+                    continue
+                self.looked.add((dev, m))
+                info = find_update(m)
+                if info and info["version"] not in self.offered:
+                    self.offered.add(info["version"])
+                    self.offer(dev, info)
+                    return
+                if dev in self.ours:       # nothing for us: close it again
+                    self.close(dev)
+
+    def peek(self, dev):
+        r = run(["udisksctl", "mount", "-b", dev, "-o", "ro", "--no-user-interaction"], 30)
+        if r is None or r.returncode != 0:
+            return None
+        m = re.search(r" at (.+?)\.?\s*$", r.stdout.strip())
+        if not m:
+            return None
+        self.ours.add(dev)
+        return m.group(1)
+
+    def close(self, dev):
+        run(["udisksctl", "unmount", "-b", dev, "--no-user-interaction"], 30)
+        self.ours.discard(dev)
+
+    def offer(self, dev, info):
+        self.busy = True
+        threading.Thread(target=self._offer, args=(dev, info), daemon=True).start()
+
+    def _offer(self, dev, info):
+        try:
+            v, f = info["version"], info["file"]
+            offline = f.endswith(".tar")
+            body = (f"Found on your USB stick. "
+                    + ("It brings its new programs with it, so no internet is needed."
+                       if offline else "New programs in it will be added next time you're online."))
+            r = run(notify(f"Undertow {v} is ready to install", body,
+                           actions=(("install", "Install"), ("later", "Not now"))), 24 * 3600)
+            choice = (r.stdout.strip().splitlines() or [""])[-1] if r else ""
+            if choice != "install":
+                return
+            nid = self._progress(None, f"Installing Undertow {v}", "Type your password when asked. Keep the USB stick plugged in.")
+            p = subprocess.Popen(["undertow-update", "install-file", f], stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, text=True)
+            last = ""
+            for line in p.stdout:
+                line = line.strip()
+                if line.startswith("STEP "):
+                    nid = self._progress(nid, f"Installing Undertow {v}", line[5:])
+                if line:
+                    last = line
+            rc = p.wait()
+            if rc == 0 and last.startswith("DONE"):
+                run(notify(f"Undertow {v} is installed", "Restart your computer to finish. You can take the USB stick out now.",
+                           replace=nid), 10)
+            else:
+                msg = last[7:] if last.startswith("FAILED ") else (last or "Something went wrong.")
+                run(notify("The update wasn't installed", msg, icon="dialog-warning", replace=nid), 10)
+        finally:
+            if dev in self.ours:
+                self.close(dev)
+            self.busy = False
+
+    def _progress(self, nid, title, body):
+        r = run(notify(title, body, replace=nid), 10)
+        try:
+            return int(r.stdout.strip().splitlines()[0]) if r else nid
+        except (ValueError, IndexError):
+            return nid
+
+
+def main():
+    if os.geteuid() == 0:
+        return 0
+    w = Watcher()
+    # sticks already in at login aren't opened behind your back; ones you've opened are checked
+    for dev, mounts in usb_drives().items():
+        if not mounts:
+            w.looked.add((dev, ""))
+    while True:
+        try:
+            w.tick()
+        except Exception as e:          # keep watching whatever happens
+            print("update-usb-watch:", e, file=sys.stderr)
+        time.sleep(POLL)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

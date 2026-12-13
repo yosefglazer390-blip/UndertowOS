@@ -65,6 +65,9 @@ ICON_NAMES = {
     "kvantum":    ["kvantum", "kvantummanager"],
     "lynis":      ["lynis", "org.veil.lynis"],
     "spectacle":  ["spectacle", "org.kde.spectacle"],
+    "tidenotes":  ["org.veil.tidenotes"],
+    "sonar":      ["org.veil.sonar"],
+    "protonmail": ["org.veil.protonmail"],
     "crashes":    ["tools-report-bug", "org.kde.drkonqi", "drkonqi", "org.kde.drkonqi.coredump.gui"],
     "orb":        ORB_NAMES,      # the glowing Ω ring: Start button, installer, distro logo
 }

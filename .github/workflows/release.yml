@@ -1,5 +1,7 @@
 # Undertow releases: GitHub packages, signs and publishes the update, and every Undertow
-# computer then finds it (Personalize › More › Updates). Start it either way:
+# computer then finds it (Personalize › More › Updates). It also makes undertow-offline-X.tar,
+# the same update with its new programs packed in, for computers without internet.
+# Start it either way:
 #   - Actions › "Release an Undertow update" › Run workflow (releases the version in VERSION)
 #   - or push a tag like v1.0.11
 name: Release an Undertow update
@@ -17,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0     # the offline update compares with the first release's tag
 
       - name: Which version
         run: |
@@ -42,6 +46,9 @@ jobs:
 
       - name: Package and sign the update
         run: sh tools/make-update.sh "$V" out
+
+      - name: Package the offline update (for USB sticks)
+        run: sh tools/make-offline-update.sh "$V" out
 
       - name: Publish the release
         env:

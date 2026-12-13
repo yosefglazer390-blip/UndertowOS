@@ -10,8 +10,8 @@ Presentation {
     readonly property var tour: [
         { title: "Welcome aboard", icons: ["undertow"],
           body: "Undertow is installing now. It takes about ten minutes, so here's a quick look around." },
-        { title: "Private by default", icons: ["web-browser", "torbrowser", "org.veil.treasurechest"],
-          body: "Ads and trackers are blocked everywhere, and nothing is sent back to us. Tor Browser is one click away, Treasure Chest keeps your passwords locked up, and the shield in the taskbar turns privacy up whenever you like." },
+        { title: "Private by default", icons: ["web-browser", "torbrowser", "org.veil.treasurechest", "org.veil.tidenotes"],
+          body: "Ads and trackers are blocked everywhere, and nothing is sent back to us. Tor Browser is one click away, Treasure Chest keeps your passwords locked up, Tide Notes encrypts your notes and journal, and the shield in the taskbar turns privacy up whenever you like." },
         { title: "Chat like it's 2005", icons: ["org.veil.shoreline"],
           body: "Shoreline messages your friends directly, peer to peer over Tor: nudges, emoticons, file sharing and Tidepool group chats. No accounts, no servers." },
         { title: "Music and live radio", icons: ["multimedia-audio-player"],

@@ -2,8 +2,8 @@
 # taskbar which app each window really is, so it shows the right icon and
 # groups the window with that app's pinned button.
 [General]
-count=11
-rules=undertow-shoreline,undertow-lagoon,undertow-guard,undertow-personalize,undertow-keys,undertow-chess,undertow-welcome,undertow-mesocyclone,undertow-paint,undertow-tidepool,undertow-screensaver
+count=13
+rules=undertow-shoreline,undertow-lagoon,undertow-guard,undertow-personalize,undertow-keys,undertow-chess,undertow-welcome,undertow-mesocyclone,undertow-paint,undertow-tidepool,undertow-screensaver,undertow-tidenotes,undertow-sonar
 
 [undertow-shoreline]
 Description=Undertow: Shoreline window
@@ -124,3 +124,23 @@ skippager=true
 skippagerrule=2
 skipswitcher=true
 skipswitcherrule=2
+
+[undertow-tidenotes]
+Description=Undertow: Tide Notes window
+wmclass=plasmawindowed
+wmclassmatch=2
+wmclasscomplete=false
+title=Tide Notes
+titlematch=1
+desktopfile=org.veil.tidenotes
+desktopfilerule=2
+
+[undertow-sonar]
+Description=Undertow: Sonar window
+wmclass=plasmawindowed
+wmclassmatch=2
+wmclasscomplete=false
+title=Sonar
+titlematch=1
+desktopfile=org.veil.sonar
+desktopfilerule=2

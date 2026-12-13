@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Sonar
+GenericName=System Monitor
+Comment=See how hard your computer is working, and close programs that are stuck
+Exec=sonar
+Icon=org.veil.sonar
+Terminal=false
+Categories=System;Monitor;
+Keywords=task manager;system monitor;processes;cpu;memory;ram;network;disk;temperature;end task;kill;performance;

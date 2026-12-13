@@ -124,6 +124,9 @@ plasma-discover-backend-flatpak
 flatpak
 # Lagoon Player's media controls (MPRIS) for the panel, lock screen and media keys
 python3-dbus
+# Proton Mail window (Proton's web app in Qt's web engine)
+python3-pyqt6
+python3-pyqt6.qtwebengine
 python3-gi
 # Welcome to Undertow: change your own name and picture without a password
 accountsservice

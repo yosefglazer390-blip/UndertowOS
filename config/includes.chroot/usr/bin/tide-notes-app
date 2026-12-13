@@ -1,0 +1,3 @@
+#!/bin/sh
+# Tide Notes: encrypted notes and a journal, with sticky notes for the desktop.
+exec plasmawindowed org.veil.tidenotes "$@"

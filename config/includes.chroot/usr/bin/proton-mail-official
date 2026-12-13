@@ -1,0 +1,184 @@
+#!/usr/bin/python3
+"""proton-mail-official: Proton's own Proton Mail app, for people with a paid Proton plan.
+
+  proton-mail-official status     is it installed, and is there a newer stable version?
+  proton-mail-official install    download the newest stable .deb from proton.me, check it
+                                  against Proton's published SHA-512, and install it (asks
+                                  for your password). Run it again to update.
+  proton-mail-official open       start it
+
+Prints "KEY=value" lines, and "STEP …", "DONE …" or "FAILED …" while installing.
+Downloads go through Tor while a Private Session is on. Undertow's own Proton Mail window
+(undertow-proton-mail) doesn't need any of this and works with free accounts too.
+"""
+import hashlib, json, os, re, shutil, subprocess, sys, tempfile
+
+LIST = os.environ.get("PROTON_VERSION_URL", "https://proton.me/download/mail/linux/version.json")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "proton-mail-official")
+STATE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "undertow", "proton-official")
+ALLOWED = re.compile(r"^https://proton\.me/download/mail/linux/[0-9][0-9.]*/[A-Za-z0-9._-]+\.deb$")
+
+
+def say(k, v=""):
+    print(f"{k}={v}", flush=True)
+
+
+def step(msg):
+    print("STEP " + msg, flush=True)
+
+
+def private_session():
+    try:
+        r = subprocess.run(["veil-privacy", "status"], capture_output=True, text=True, timeout=5)
+        return "mode=session" in r.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def fetch(url, dest, timeout=900):
+    cmd = ["curl", "-fsSL", "--proto", "=https", "--max-time", str(timeout), "--retry", "2", "-o", dest]
+    if private_session():
+        cmd += ["--socks5-hostname", "127.0.0.1:9050"]
+    if os.environ.get("PROTON_TEST_FILES"):          # tests: copy from a folder instead
+        src = os.path.join(os.environ["PROTON_TEST_FILES"], os.path.basename(url))
+        shutil.copy(src, dest)
+        return True
+    return subprocess.run(cmd + [url]).returncode == 0
+
+
+def ver_key(v):
+    return [int(x) for x in re.findall(r"\d+", v)]
+
+
+def latest_stable():
+    """(version, url, sha512) of the newest Stable .deb that Proton has rolled out."""
+    os.makedirs(CACHE, exist_ok=True)
+    path = os.path.join(CACHE, "version.json")
+    if not fetch(LIST, path, 60):
+        return None
+    try:
+        with open(path) as f:
+            rel = json.load(f)["Releases"]
+    except (OSError, ValueError, KeyError):
+        return None
+    best = None
+    for r in rel:
+        if r.get("CategoryName") != "Stable" or not r.get("RolloutProportion", 1):
+            continue
+        for f in r.get("File", []):
+            if str(f.get("Identifier", "")).startswith(".deb") and ALLOWED.match(f.get("Url", "")) \
+                    and re.fullmatch(r"[0-9a-f]{128}", f.get("Sha512CheckSum", "")):
+                if best is None or ver_key(r["Version"]) > ver_key(best[0]):
+                    best = (r["Version"], f["Url"], f["Sha512CheckSum"])
+    return best
+
+
+def installed():
+    """(package name, version) if Proton's app is installed, else None."""
+    try:
+        with open(STATE) as f:
+            pkg = f.read().strip()
+    except OSError:
+        pkg = ""
+    for name in ([pkg] if pkg else []) + ["proton-mail", "protonmail-desktop", "proton-mail-desktop"]:
+        r = subprocess.run(["dpkg-query", "-W", "-f=${Status}\t${Version}", name], capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.startswith("install ok installed"):
+            return name, r.stdout.split("\t")[1]
+    return None
+
+
+def desktop_file(pkg):
+    r = subprocess.run(["dpkg", "-L", pkg], capture_output=True, text=True)
+    for line in r.stdout.splitlines():
+        if line.startswith("/usr/share/applications/") and line.endswith(".desktop"):
+            return line
+    return None
+
+
+def status():
+    have = installed()
+    say("installed", "yes" if have else "no")
+    if have:
+        say("version", have[1])
+    best = latest_stable()
+    if best:
+        say("latest", best[0])
+        if have:
+            say("update", "yes" if ver_key(best[0]) > ver_key(have[1]) else "no")
+    else:
+        say("latest", "")
+        say("message", "Couldn't reach proton.me to check for Proton's app.")
+    return 0
+
+
+def install():
+    step("Checking Proton's latest version")
+    best = latest_stable()
+    if not best:
+        print("FAILED Couldn't reach proton.me. Check your internet connection.", flush=True)
+        return 1
+    version, url, sha = best
+    have = installed()
+    if have and ver_key(have[1]) >= ver_key(version):
+        print(f"DONE Proton's app is up to date ({have[1]}).", flush=True)
+        return 0
+    step(f"Downloading Proton Mail {version} from proton.me")
+    work = tempfile.mkdtemp(prefix="proton-", dir=CACHE)
+    deb = os.path.join(work, f"proton-mail-{version}.deb")
+    try:
+        if not fetch(url, deb):
+            print("FAILED The download didn't finish. Try again in a little while.", flush=True)
+            return 1
+        step("Checking the download against Proton's checksum")
+        h = hashlib.sha512()
+        with open(deb, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest() != sha:
+            print("FAILED The download doesn't match Proton's checksum, so it wasn't installed.", flush=True)
+            return 1
+        step(f"Installing Proton Mail {version}")
+        r = subprocess.run(["pkexec", "/usr/lib/veil/proton-official-apply", deb, sha])
+        if r.returncode in (126, 127):
+            print("FAILED Cancelled. Nothing was installed.", flush=True)
+            return 1
+        if r.returncode != 0:
+            print("FAILED Proton's app couldn't be installed.", flush=True)
+            return 1
+        pkg = subprocess.run(["dpkg-deb", "-f", deb, "Package"], capture_output=True, text=True).stdout.strip()
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        with open(STATE, "w") as f:
+            f.write(pkg + "\n")
+        print(f"DONE Proton's Proton Mail app {version} is installed.", flush=True)
+        return 0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def open_app():
+    have = installed()
+    d = desktop_file(have[0]) if have else None
+    if not d:
+        print("FAILED Proton's app isn't installed.", flush=True)
+        return 1
+    # Undertow's relabelled copy if there is one (same file name), else Proton's own
+    local = os.path.join("/usr/local/share/applications", os.path.basename(d))
+    subprocess.Popen(["kioclient", "exec", local if os.path.exists(local) else d],
+                     start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return 0
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "status"
+    if cmd == "status":
+        return status()
+    if cmd == "install":
+        return install()
+    if cmd == "open":
+        return open_app()
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

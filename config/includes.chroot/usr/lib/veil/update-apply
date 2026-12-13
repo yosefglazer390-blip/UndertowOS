@@ -1,8 +1,10 @@
 #!/bin/sh
-# update-apply BUNDLE SIG    (root, via pkexec from undertow-update)
+# update-apply BUNDLE SIG [DEBS DEBS_SIG]    (root, via pkexec from undertow-update)
 # update-apply --rollback
 # Verifies Undertow's signature, backs up every file it will replace, installs
 # the new files and any new packages, and re-runs Undertow's setup steps.
+# DEBS is the signed package store from an offline update (undertow-debs-X.tar):
+# new programs are installed from it, so no internet is needed.
 set -u
 KEYRING=/usr/share/veil/undertow-update.gpg
 STATE=/var/lib/undertow
@@ -29,10 +31,23 @@ if [ "${1:-}" = "--rollback" ]; then
   exit 0
 fi
 
-BUNDLE="${1:?bundle}"; SIG="${2:?signature}"
+W="$STATE/staging"; rm -rf "$W"; mkdir -p -m 700 "$W"
+# work on root's own copies, so nothing can be swapped in after the signature check
+cp -- "${1:?bundle}" "$W/bundle.tar.xz" && cp -- "${2:?signature}" "$W/bundle.sig" \
+  || { echo "FAILED Couldn't read the update file. Nothing was changed."; exit 1; }
+BUNDLE="$W/bundle.tar.xz"; SIG="$W/bundle.sig"
 say "Checking Undertow's signature"
 gpgv --keyring "$KEYRING" "$SIG" "$BUNDLE" >/dev/null 2>&1 || { echo "FAILED This update isn't signed by Undertow. Nothing was changed."; exit 1; }
-W="$STATE/staging"; rm -rf "$W"; mkdir -p "$W"
+REPO=""
+if [ -n "${3:-}" ]; then
+  cp -- "$3" "$W/debs.tar" && cp -- "${4:?package store signature}" "$W/debs.sig" \
+    || { echo "FAILED Couldn't read the update's programs. Nothing was changed."; exit 1; }
+  gpgv --keyring "$KEYRING" "$W/debs.sig" "$W/debs.tar" >/dev/null 2>&1 \
+    || { echo "FAILED The update's programs aren't signed by Undertow. Nothing was changed."; exit 1; }
+  tar -C "$W" -xf "$W/debs.tar" debs || { echo "FAILED The update's programs couldn't be unpacked."; exit 1; }
+  chmod -R a+rX "$W/debs"; chmod 755 "$W"
+  REPO="$W/debs"; rm -f "$W/debs.tar"
+fi
 tar -C "$W" -xJf "$BUNDLE" || { echo "FAILED The update couldn't be unpacked."; exit 1; }
 D=$(ls -d "$W"/undertow-update-* | head -n1)
 V=$(cat "$D/VERSION")
@@ -55,12 +70,28 @@ missing=""
 while IFS= read -r p; do [ -n "$p" ] && ! dpkg -s "$p" >/dev/null 2>&1 && missing="$missing $p"; done < "$D/packages.txt"
 if [ -n "$missing" ]; then
   say "Adding new software:$missing"
-  apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $missing \
-    || echo "Note: some new software couldn't be installed now (offline?). It'll be tried at the next update."
+  done_local=""
+  if [ -n "$REPO" ] && [ -s "$REPO/Packages" ]; then
+    # from the update's own package store: apt sees only it plus what's already installed
+    echo "deb [trusted=yes allow-insecure=yes] file:$REPO ./" > "$W/local.list"
+    mkdir -p "$W/lists/partial"
+    LOCAL="-o Dir::Etc::SourceList=$W/local.list -o Dir::Etc::SourceParts=/dev/null -o Dir::State::Lists=$W/lists -o APT::Sandbox::User=root"
+    if apt-get $LOCAL update -qq >/dev/null 2>&1 \
+       && DEBIAN_FRONTEND=noninteractive apt-get $LOCAL install -y -qq -o Dpkg::Use-Pty=0 --no-install-recommends $missing >/dev/null; then
+      done_local=1
+    else
+      echo "  (some programs weren't in the update's package store; trying the internet)"
+    fi
+  fi
+  if [ -z "$done_local" ]; then
+    apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $missing \
+      || echo "Note: some new software couldn't be installed now (offline?). It'll be tried at the next update."
+  fi
 fi
 
 say "Setting things up"
 for h in "$D"/hooks/*.hook.chroot; do
+  [ -e "$h" ] || continue
   echo "  $(basename "$h")"
   VEIL_UPDATING=1 sh "$h" >/dev/null 2>&1 || echo "  (note: $(basename "$h") reported a problem; carrying on)"
 done

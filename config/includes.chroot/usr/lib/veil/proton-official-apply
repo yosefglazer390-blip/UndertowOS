@@ -1,0 +1,27 @@
+#!/bin/sh
+# proton-official-apply DEB SHA512    (root, via pkexec from proton-mail-official)
+# Installs Proton's own Proton Mail app from a .deb that proton-mail-official downloaded.
+# Works on root's own copy: checks it against Proton's SHA-512 again, checks it really is
+# Proton's Mail package, installs it, then relabels its Start menu entry so it isn't
+# mistaken for Undertow's Proton Mail window.
+set -u
+[ "$(id -u)" = 0 ] || { echo "must run as root" >&2; exit 1; }
+DEB="${1:?deb}"; SHA="${2:?sha512}"
+echo "$SHA" | grep -qE '^[0-9a-f]{128}$' || { echo "bad checksum" >&2; exit 1; }
+W=/var/lib/undertow/proton; rm -rf "$W"; mkdir -p -m 700 "$W"
+trap 'rm -rf "$W"' EXIT
+cp -- "$DEB" "$W/proton-mail.deb" || exit 1
+[ "$(sha512sum "$W/proton-mail.deb" | cut -d' ' -f1)" = "$SHA" ] || { echo "checksum mismatch" >&2; exit 1; }
+pkg=$(dpkg-deb -f "$W/proton-mail.deb" Package 2>/dev/null)
+case "$pkg" in proton-mail|proton-mail-*|protonmail-*|proton-mail-desktop) ;; *) echo "not Proton's Mail package: $pkg" >&2; exit 1 ;; esac
+chmod 644 "$W/proton-mail.deb"; chmod 755 "$W"
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$W/proton-mail.deb" || exit 1
+# relabel its menu entry (a copy in /usr/local wins over /usr/share, and survives its updates)
+for d in $(dpkg -L "$pkg" | grep '^/usr/share/applications/.*\.desktop$'); do
+  mkdir -p /usr/local/share/applications
+  sed -e 's/^Name=.*/Name=Proton Mail (Proton'"'"'s app)/' \
+      -e '/^Name\[/d' \
+      -e 's/^Comment=.*/Comment=Proton'"'"'s own Proton Mail app (needs a paid Proton plan)/' \
+      "$d" > "/usr/local/share/applications/$(basename "$d")"
+done
+exit 0

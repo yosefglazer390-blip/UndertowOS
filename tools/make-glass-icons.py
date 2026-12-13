@@ -212,7 +212,85 @@ def spectacle():
     return tile(glass, neon, core)
 
 
-MOTIFS = {"vim": vim, "vault": vault, "unsafe": unsafe, "kate": kate, "kvantum": kvantum, "lynis": lynis, "spectacle": spectacle}
+def notes():
+    """Tide Notes: a glass notepad with spiral rings, written lines, a wave across it and a small padlock."""
+    pad = "M330 320 H640 Q660 320 660 340 V700 Q660 720 640 720 H330 Q310 720 310 700 V340 Q310 320 330 320 Z"
+    wave = "M342 560 Q384 520 426 560 T510 560 T594 560"
+    lock = "M612 624 H700 Q712 624 712 636 V704 Q712 716 700 716 H612 Q600 716 600 704 V636 Q600 624 612 624 Z"
+    rings = "".join(f'<path d="M{x} 340 V290 Q{x} 270 {x+20} 270 Q{x+40} 270 {x+40} 290 V316" fill="none" stroke="url(#neon)" stroke-width="10" stroke-linecap="round"/>'
+                    for x in (360, 445, 530))
+    glass = f'''<path d="{pad}" fill="url(#gfill)"/>
+      <path d="M310 340 Q310 320 330 320 H640 Q660 320 660 340 V430 Q485 412 310 444 Z" fill="#ffffff" fill-opacity="0.13"/>
+      <path d="{wave} L660 560 V700 Q660 720 640 720 H330 Q310 720 310 700 V560 Z" fill="#3fc8ff" fill-opacity="0.18"/>
+'''
+    lines = "".join(f'<path d="M360 {y} H{x2}" fill="none" stroke="url(#neon)" stroke-opacity="{o}" stroke-width="9" stroke-linecap="round"/>'
+                    for y, x2, o in ((400, 600, .6), (446, 560, .5), (492, 610, .5)))
+    neon = f'''<path d="{pad}" fill="none" stroke="url(#neon)" stroke-width="8" stroke-linejoin="round"/>
+      {rings}{lines}
+      <path d="{wave}" fill="none" stroke="url(#neon)" stroke-width="16" stroke-linecap="round"/>
+      <path d="M622 624 V600 Q622 570 656 570 Q690 570 690 600 V624" fill="none" stroke="url(#neon)" stroke-width="12" stroke-linecap="round"/>
+      <path d="{lock}" fill="#2a2440"/>
+      <path d="{lock}" fill="url(#gfill)"/>
+      <path d="{lock}" fill="none" stroke="url(#neon)" stroke-width="7"/>
+      <circle cx="656" cy="664" r="10" fill="url(#neon)"/>'''
+    core = f'''<path d="{wave}" fill="none" stroke="#ffffff" stroke-opacity="0.6" stroke-width="4.5" stroke-linecap="round"/>
+      <circle cx="656" cy="664" r="4" fill="#ffffff" fill-opacity="0.7"/>'''
+    return tile(glass, neon, core)
+
+
+def sonar():
+    """Sonar (system monitor): a round glass sonar screen with rings, a sweeping beam and glowing blips."""
+    import math
+    cx, cy, r = 512, 520, 210
+    sweep_a = math.radians(-50)
+    bx, by = cx + r * math.cos(sweep_a), cy + r * math.sin(sweep_a)
+    # the beam: a wedge trailing behind the sweep line
+    trail = math.radians(-50 - 55)
+    tx, ty = cx + r * math.cos(trail), cy + r * math.sin(trail)
+    glass = f'''<circle cx="{cx}" cy="{cy}" r="{r}" fill="url(#gfill)"/>
+      <path d="M{cx} {cy} L{tx:.1f} {ty:.1f} A{r} {r} 0 0 1 {bx:.1f} {by:.1f} Z" fill="#5cff9a" fill-opacity="0.22"/>
+      <path d="M{cx - r} {cy} A{r} {r} 0 0 1 {cx + r} {cy} Q{cx} {cy - 60} {cx - r} {cy} Z" fill="#ffffff" fill-opacity="0.10"/>'''
+    rings = "".join(f'<circle cx="{cx}" cy="{cy}" r="{rr}" fill="none" stroke="url(#neon)" stroke-opacity="{o}" stroke-width="5"/>'
+                    for rr, o in ((70, .45), (140, .45)))
+    cross = (f'<path d="M{cx - r + 14} {cy} H{cx + r - 14} M{cx} {cy - r + 14} V{cy + r - 14}" '
+             f'stroke="url(#neon)" stroke-opacity="0.35" stroke-width="4"/>')
+    blips = [(cx + 95, cy - 60, 15), (cx - 110, cy + 70, 11), (cx + 40, cy + 120, 9)]
+    neon = f'''<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="url(#neon)" stroke-width="10"/>
+      {rings}{cross}
+      <path d="M{cx} {cy} L{bx:.1f} {by:.1f}" stroke="#5cff9a" stroke-width="12" stroke-linecap="round"/>''' + "".join(
+        f'<circle cx="{x}" cy="{y}" r="{br + 10}" fill="#5cff9a" fill-opacity="0.25"/><circle cx="{x}" cy="{y}" r="{br}" fill="#5cff9a"/>'
+        for x, y, br in blips)
+    core = (f'<path d="M{cx} {cy} L{bx:.1f} {by:.1f}" stroke="#ffffff" stroke-opacity="0.7" stroke-width="4" stroke-linecap="round"/>'
+            + "".join(f'<circle cx="{x}" cy="{y}" r="{br * 0.45:.1f}" fill="#ffffff" fill-opacity="0.85"/>' for x, y, br in blips)
+            + f'<circle cx="{cx}" cy="{cy}" r="12" fill="#ffffff" fill-opacity="0.8"/>')
+    return tile(glass, neon, core)
+
+
+def mail():
+    """Proton Mail (Undertow's window): a glass envelope with a glowing padlock on its flap.
+    (Undertow's own drawing; Proton's logo is theirs.)"""
+    env = "M290 370 H734 Q754 370 754 390 V650 Q754 670 734 670 H290 Q270 670 270 650 V390 Q270 370 290 370 Z"
+    flap = "M276 382 L512 548 L748 382"
+    lock = "M462 452 H562 Q574 452 574 464 V530 Q574 542 562 542 H462 Q450 542 450 530 V464 Q450 452 462 452 Z"
+    glass = f'''<path d="{env}" fill="url(#gfill)"/>
+      <path d="M270 390 Q270 370 290 370 H734 Q754 370 754 390 V470 Q512 450 270 480 Z" fill="#ffffff" fill-opacity="0.12"/>
+      <path d="M276 382 L512 548 L748 382 Z" fill="#b48cff" fill-opacity="0.16"/>'''
+    neon = f'''<path d="{env}" fill="none" stroke="url(#neon)" stroke-width="9" stroke-linejoin="round"/>
+      <path d="{flap}" fill="none" stroke="url(#neon)" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+      <path d="M276 662 L452 528 M748 662 L572 528" fill="none" stroke="url(#neon)" stroke-opacity="0.45" stroke-width="6" stroke-linecap="round"/>
+      <path d="M478 452 V428 Q478 396 512 396 Q546 396 546 428 V452" fill="none" stroke="url(#neon)" stroke-width="11" stroke-linecap="round"/>
+      <path d="{lock}" fill="#2a2440"/>
+      <path d="{lock}" fill="url(#gfill)"/>
+      <path d="{lock}" fill="none" stroke="url(#neon)" stroke-width="7"/>
+      <circle cx="512" cy="492" r="10" fill="url(#neon)"/>
+      <path d="M512 500 V520" stroke="url(#neon)" stroke-width="7" stroke-linecap="round"/>'''
+    core = '''<path d="M276 382 L450 506" stroke="#ffffff" stroke-opacity="0.5" stroke-width="3.5" stroke-linecap="round"/>
+      <path d="M748 382 L574 506" stroke="#ffffff" stroke-opacity="0.5" stroke-width="3.5" stroke-linecap="round"/>
+      <circle cx="512" cy="492" r="4" fill="#ffffff" fill-opacity="0.8"/>'''
+    return tile(glass, neon, core)
+
+
+MOTIFS = {"vim": vim, "vault": vault, "unsafe": unsafe, "kate": kate, "kvantum": kvantum, "lynis": lynis, "spectacle": spectacle, "notes": notes, "sonar": sonar, "mail": mail}
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)

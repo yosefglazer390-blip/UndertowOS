@@ -1,0 +1,7 @@
+#!/bin/sh
+# Tide Notes: the desktop sticky notes use the same code as the app to talk to the
+# tide-notes helper.
+set -e
+P=/usr/share/plasma/plasmoids
+mkdir -p "$P/org.veil.tidenotes.sticky/contents/code"
+cp "$P/org.veil.tidenotes/contents/code/tide.js" "$P/org.veil.tidenotes.sticky/contents/code/tide.js"

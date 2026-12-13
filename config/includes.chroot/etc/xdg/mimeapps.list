@@ -11,3 +11,4 @@ audio/opus=org.veil.lagoon.desktop
 text/html=org.veil.browser.desktop
 x-scheme-handler/http=org.veil.browser.desktop
 x-scheme-handler/https=org.veil.browser.desktop
+x-scheme-handler/mailto=org.veil.protonmail.desktop

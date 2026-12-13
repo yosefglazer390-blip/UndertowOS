@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Undertow updates from USB sticks
+Comment=Offers to install an Undertow update found on a USB stick
+Exec=/usr/lib/veil/update-usb-watch
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=2

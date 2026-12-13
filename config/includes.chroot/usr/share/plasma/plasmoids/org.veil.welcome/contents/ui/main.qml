@@ -619,6 +619,8 @@ PlasmoidItem {
                                         { icon: "org.veil.paint", name: "Seashell Paint", what: "Draw and paint, or try Tux Paint" },
                                         { icon: "org.veil.guard", name: "Undertow Guard", what: "Checks your computer is safe and up to date" },
                                         { icon: "org.veil.treasurechest", name: "Treasure Chest", what: "Keeps your passwords locked in an encrypted file" },
+                                        { icon: "org.veil.tidenotes", name: "Tide Notes", what: "Encrypted notes, a journal and desktop sticky notes" },
+                                        { icon: "org.veil.protonmail", name: "Proton Mail", what: "Encrypted email, in a private window of its own" },
                                         { icon: "preferences-desktop", name: "Personalize", what: "Themes, wallpapers, sounds and updates" }
                                     ]
                                     RowLayout {

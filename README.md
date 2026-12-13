@@ -2,8 +2,23 @@
 
 A friendly everyday desktop with privacy underneath. Built on **Debian 13 "trixie"** with **KDE Plasma 6**, themed in **Undertow Graphite**: smoked graphite glass, glossy icon tiles and blue light streaks on slate.
 
-This is **Undertow 1.0.28** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, 18 wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
+This is **Undertow 1.0.36** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, 18 wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
 
+
+## Undertow 1.0.36
+
+- **Proton Mail is Undertow's email.** It opens in a private window of its own, with a glossy Undertow bar. It works with every Proton account, free ones included. It keeps its own profile, separate from your browser, and shows only Proton's pages (other links open in your browser). New mail shows up as notifications, and the unread count sits on its taskbar button. Attachments save to Downloads. Email links anywhere in Undertow open a new message in it. Closing the window keeps it in the tray, and it can start there when you log in. In a Private Session it goes through Tor.
+- **Proton's own app, if you have a paid plan:** the "Proton's app" button installs Proton's official Proton Mail app (still a beta on Linux) straight from proton.me, after checking it against Proton's published checksum. Run it again to update.
+
+## Undertow 1.0.35
+
+- **Sonar:** see how hard your computer is working. A glass gadget on the desktop, like the old Vista sidebar meters, with dials for the processor and memory and a trace of your network. Click it for the full window: two minutes of graphs for the processor (with every core), memory, network and disk; the programs using the most, where you can end one that's stuck; and what's inside your computer.
+- **Updates without internet:** every release now also comes as one offline file, `undertow-offline-X.tar`, that carries any new programs with it. Copy it onto a USB stick, plug the stick into Undertow, and it offers to install it. Everything in it is signed and checked, just like online updates.
+- **Tide Notes** (new in 1.0.34): encrypted notes and a journal, with sticky notes you can pin to the desktop. They lock when your screen does, and live inside your Vault when it's open.
+
+## Undertow 1.0.34
+
+- **Tide Notes:** encrypted notes and a journal, with sticky notes you can pin to the desktop and type into. Everything is encrypted with your own Tide Notes password, kept inside your Vault while it's open, and locked when your screen locks.
 
 ## Undertow 1.0.28
 

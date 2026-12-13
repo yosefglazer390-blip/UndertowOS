@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Proton Mail
+GenericName=Email
+Comment=Encrypted email from Proton, in a private window of its own
+Exec=undertow-proton-mail %u
+Icon=org.veil.protonmail
+Terminal=false
+Categories=Network;Email;
+MimeType=x-scheme-handler/mailto;
+Keywords=email;mail;proton;protonmail;inbox;encrypted;e-mail;
+StartupNotify=true
+StartupWMClass=undertow-proton-mail
+Actions=Write;
+
+[Desktop Action Write]
+Name=Write an email
+Exec=undertow-proton-mail mailto:

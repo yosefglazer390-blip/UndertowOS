@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "Utilities",
+        "Description": "Encrypted notes and a journal, with sticky notes for the desktop",
+        "Icon": "org.veil.tidenotes",
+        "Id": "org.veil.tidenotes",
+        "License": "GPL-3.0-or-later",
+        "Name": "Tide Notes",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

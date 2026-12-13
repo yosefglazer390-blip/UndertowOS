@@ -1,0 +1,10 @@
+#!/bin/sh
+# Undertow: the Sonar gadget draws its gauges and graphs with the app's Dial and Graph,
+# and formats numbers with its sonar.js.
+# There's one copy of each, in the app; this puts them next to the gadget's files too.
+set -e
+APP=/usr/share/plasma/plasmoids/org.veil.sonar/contents/ui
+WID=/usr/share/plasma/plasmoids/org.veil.sonar.widget/contents/ui
+for f in Dial.qml Graph.qml; do install -m 0644 "$APP/$f" "$WID/$f"; done
+install -D -m 0644 "$APP/../code/sonar.js" "$WID/../code/sonar.js"
+echo "veil: Sonar gadget files in place"

@@ -3,7 +3,9 @@
 #   undertow-update                 same as "check"
 #   undertow-update check           is a newer Undertow out?
 #   undertow-update install         download, verify and install the newest Undertow
-#   undertow-update install-file F  install an update you downloaded yourself (F = …tar.xz, with its .sig beside it)
+#   undertow-update install-file F  install an update file: the offline one for USB sticks
+#                                   (undertow-offline-X.tar), or …tar.xz with its .sig beside it
+#   undertow-update find DIR        is there a newer update in DIR (e.g. a USB stick)? prints its path
 #   undertow-update rollback        undo the last update
 #   undertow-update notify          check quietly, pop up a notice if there's an update (runs daily)
 #   undertow-update channel O/R     where updates come from (a GitHub repository)
@@ -48,16 +50,53 @@ case "${1:-check}" in
     rc=$?; [ $rc -eq 126 ] || [ $rc -eq 127 ] && echo "Cancelled. Nothing was changed."
     exit $rc ;;
   install-file)
-    # install an update you downloaded yourself (no GitHub needed): the .tar.xz with its .sig next to it.
-    # It still has to be signed with Undertow's key, so only genuine updates go in.
+    # install an update without GitHub: the offline file from a USB stick (undertow-offline-X.tar,
+    # which carries its new programs too), or a .tar.xz with its .sig next to it.
+    # Everything still has to be signed with Undertow's key, so only genuine updates go in.
     f="${2:-}"; sig="${3:-$f.sig}"
-    case "$f" in *undertow-update-*.tar.xz) ;; *) echo "usage: undertow-update install-file ~/Downloads/undertow-update-X.Y.Z.tar.xz" >&2; exit 2 ;; esac
+    case "$f" in
+      *undertow-offline-*.tar)
+        [ -f "$f" ] || { echo "Can't find $f" >&2; exit 1; }
+        v=$(basename "$f" .tar); v=${v#undertow-offline-}
+        echo "$v" | grep -qE '^[0-9][0-9.]*$' || { echo "Odd file name; stopping." >&2; exit 1; }
+        want="READ-ME.txt undertow-update-$v.tar.xz undertow-update-$v.tar.xz.sig undertow-debs-$v.tar undertow-debs-$v.tar.sig"
+        # only the files an offline update should hold, nothing else and no folders
+        for n in $(tar -tf "$f" 2>/dev/null); do
+          case " $want " in *" $n "*) ;; *) echo "That file doesn't look like an Undertow update; stopping." >&2; exit 1 ;; esac
+        done
+        X="$CACHE/offline-$v"; rm -rf "$X"; mkdir -p -m 700 "$X"
+        echo "STEP Copying Undertow $v off the USB stick"
+        tar -C "$X" -xf "$f" || { echo "Couldn't read the update file. Is the USB stick still plugged in?" >&2; rm -rf "$X"; exit 1; }
+        echo "STEP Installing Undertow $v"
+        pkexec /usr/lib/veil/update-apply "$X/undertow-update-$v.tar.xz" "$X/undertow-update-$v.tar.xz.sig" \
+          "$X/undertow-debs-$v.tar" "$X/undertow-debs-$v.tar.sig"
+        rc=$?; rm -rf "$X"
+        [ $rc -eq 126 ] || [ $rc -eq 127 ] && echo "Cancelled. Nothing was changed."
+        exit $rc ;;
+      *undertow-update-*.tar.xz) ;;
+      *) echo "usage: undertow-update install-file /media/…/undertow-offline-X.Y.Z.tar" >&2; exit 2 ;;
+    esac
     [ -f "$f" ] || { echo "Can't find $f" >&2; exit 1; }
     [ -f "$sig" ] || { echo "Can't find its signature, $sig (download the .sig file too, into the same folder)" >&2; exit 1; }
     echo "STEP Installing $(basename "$f")"
     pkexec /usr/lib/veil/update-apply "$f" "$sig"
     rc=$?; [ $rc -eq 126 ] || [ $rc -eq 127 ] && echo "Cancelled. Nothing was changed."
     exit $rc ;;
+  find)
+    # the newest update file in DIR (top level, or one folder down) that's newer than this Undertow
+    d="${2:?usage: undertow-update find DIR}"; cur=$(current); best=""; bestv="$cur"
+    for f in "$d"/undertow-offline-*.tar "$d"/*/undertow-offline-*.tar "$d"/undertow-update-*.tar.xz "$d"/*/undertow-update-*.tar.xz; do
+      [ -f "$f" ] || continue
+      case "$f" in *.tar.xz) [ -f "$f.sig" ] || continue; v=$(basename "$f" .tar.xz); v=${v#undertow-update-} ;;
+                   *) v=$(basename "$f" .tar); v=${v#undertow-offline-} ;; esac
+      echo "$v" | grep -qE '^[0-9][0-9.]*$' || continue
+      # prefer the offline file when both are there for the same version
+      if newer "$v" "$bestv" || { [ "$v" = "$bestv" ] && [ -n "$best" ] && case "$f" in *offline*) true ;; *) false ;; esac; }; then
+        best="$f"; bestv="$v"
+      fi
+    done
+    [ -n "$best" ] && { echo "version=$bestv"; echo "file=$best"; exit 0; }
+    exit 1 ;;
   rollback) pkexec /usr/lib/veil/update-apply --rollback ;;
   notify)
     out=$(check 2>/dev/null) || exit 0
@@ -70,6 +109,6 @@ case "${1:-check}" in
     echo "$2" | grep -qE '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || { echo "That should look like owner/name" >&2; exit 2; }
     [ "$(id -u)" = 0 ] || exec sudo "$0" channel "$2"
     sed -i "s|^REPO=.*|REPO=$2|" "$CONF"; echo "Updates now come from github.com/$2" ;;
-  -h|--help|help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  -h|--help|help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

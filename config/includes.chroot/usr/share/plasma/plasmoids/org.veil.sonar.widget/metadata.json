@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "System Information",
+        "Description": "Sonar on your desktop: glass gauges for the processor, memory and network",
+        "Icon": "org.veil.sonar",
+        "Id": "org.veil.sonar.widget",
+        "License": "GPL-3.0-or-later",
+        "Name": "Sonar Gauges",
+        "Version": "1.0",
+        "FormFactors": ["desktop", "tablet", "panel"]
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

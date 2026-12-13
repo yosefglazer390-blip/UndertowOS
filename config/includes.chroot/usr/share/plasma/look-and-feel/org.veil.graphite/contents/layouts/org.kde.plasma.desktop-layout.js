@@ -72,4 +72,5 @@ for (var i = 0; i < all.length; i++) {
         frame.currentConfigGroup = ["General"];
         frame.writeConfig("pathList", ["file:///usr/share/wallpapers/VeilSlate/contents/images/"]);
     }
+    place("org.veil.sonar.widget", 610, 190);        // Sonar: processor, memory and network gauges
 }

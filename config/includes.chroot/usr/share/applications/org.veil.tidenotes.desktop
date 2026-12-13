@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Tide Notes
+GenericName=Notes and Journal
+Comment=Encrypted notes and a journal, with sticky notes for your desktop
+Exec=tide-notes-app
+Icon=org.veil.tidenotes
+Terminal=false
+Categories=Office;Utility;TextEditor;
+Keywords=notes;note;journal;diary;sticky;memo;todo;encrypted;private;

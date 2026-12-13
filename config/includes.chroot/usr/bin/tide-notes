@@ -1,0 +1,431 @@
+#!/usr/bin/python3
+"""Tide Notes: encrypted notes, journal and desktop sticky notes for Undertow.
+
+All notes live in one encrypted file:
+  - in the Vault (/run/veil/vault/Tide Notes/notes.tide) whenever the Vault is open,
+  - otherwise in ~/.local/share/tide-notes/notes.tide.
+It's encrypted with AES-256-GCM, using a key made from your Tide Notes password with scrypt.
+The password can't be recovered: without it the notes can't be read.
+
+While Tide Notes is unlocked, a small helper keeps the key in memory and answers the app and
+the desktop sticky notes over HTTP on 127.0.0.1 (only with a secret token, kept in
+$XDG_RUNTIME_DIR, readable only by you). Note text and passwords never go on a command line.
+It locks itself when the screen locks and after a while without use.
+
+  tide-notes token        start the helper if needed; print  PORT TOKEN
+  tide-notes status       print the state (for scripts)
+  tide-notes lock         lock now
+  tide-notes pin ID       put note ID on the desktop as a sticky note
+  tide-notes unpin ID     take it off the desktop
+  tide-notes serve        run the helper (what `token` starts)
+
+HTTP (POST, JSON body, header X-Tide-Token):
+  /status                 {state: none|locked|unlocked|vault-closed, where: home|vault, count, idleLock}
+  /setup {password}       first time: choose the password (makes an empty notes file)
+  /unlock {password}      /lock
+  /list                   notes without their full text (id, kind, title, preview, color, sticky, created, updated)
+  /get {id}               one note
+  /save {note}            add or update (returns it); fields: id?, kind (note|journal), title, body, color, sticky
+  /delete {id}
+  /today                  today's journal entry (made if missing)
+  /settings {idleLock}    minutes without use before locking (0 = only when the screen locks)
+  /password {old, new}    change the password
+"""
+import base64, datetime, hashlib, json, os, secrets, shutil, subprocess, sys, threading, time, uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+MAGIC = b"TIDE1"
+HOME_DIR = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "tide-notes")
+VAULT_MOUNT = os.environ.get("TIDE_VAULT", "/run/veil/vault")
+VAULT_DIR = os.path.join(VAULT_MOUNT, "Tide Notes")
+RUN_DIR = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/tide-notes-{os.getuid()}", "tide-notes")
+CONN = os.path.join(RUN_DIR, "conn")
+SETTINGS = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "tide-notes.conf")
+SCRYPT = dict(n=2 ** 15, r=8, p=1, maxmem=128 * 1024 * 1024, dklen=32)
+COLORS = ["sea", "sand", "coral", "kelp", "lilac", "sky"]
+
+
+# ------------------------------------------------------------------ the encrypted file
+def vault_open():
+    return os.path.ismount(VAULT_MOUNT) and os.access(VAULT_MOUNT, os.W_OK)
+
+
+def where():
+    """Where the notes file is (or will be), and whether it can be reached right now."""
+    v = os.path.join(VAULT_DIR, "notes.tide")
+    h = os.path.join(HOME_DIR, "notes.tide")
+    moved = os.path.join(HOME_DIR, "in-vault")          # left behind when notes move into the Vault
+    if vault_open():
+        return v, "vault", True
+    if os.path.exists(moved) and not os.path.exists(h):
+        return v, "vault", False                         # they're in the Vault, which is closed
+    return h, "home", True
+
+
+def derive(password, salt):
+    return hashlib.scrypt(password.encode("utf-8"), salt=salt, **SCRYPT)
+
+
+def encrypt(key, salt, data):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    nonce = secrets.token_bytes(12)
+    return MAGIC + salt + nonce + AESGCM(key).encrypt(nonce, json.dumps(data).encode("utf-8"), MAGIC)
+
+
+def decrypt(key, blob):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    if not blob.startswith(MAGIC):
+        raise ValueError("not a Tide Notes file")
+    salt, nonce, ct = blob[5:21], blob[21:33], blob[33:]
+    return json.loads(AESGCM(key).decrypt(nonce, ct, MAGIC).decode("utf-8"))
+
+
+def write_atomic(path, blob):
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    if os.path.exists(path):
+        shutil.copy2(path, path + ".bak")                # the previous version, just in case
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(blob); f.flush(); os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+# ------------------------------------------------------------------ the helper's state
+class Store:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.key = None; self.salt = None; self.data = None; self.path = None
+        self.last_use = time.time()
+        self.idle_lock = 30
+        try:
+            with open(SETTINGS) as f:
+                self.idle_lock = int(json.load(f).get("idleLock", 30))
+        except Exception:
+            pass
+
+    def status(self):
+        path, place, reachable = where()
+        if not reachable:
+            return {"state": "vault-closed", "where": place, "idleLock": self.idle_lock}
+        if self.data is not None:
+            return {"state": "unlocked", "where": place, "count": len(self.data["notes"]), "idleLock": self.idle_lock}
+        return {"state": "locked" if os.path.exists(path) else "none", "where": place, "idleLock": self.idle_lock}
+
+    def _move_into_vault(self):
+        """When the Vault is open and the notes are still at home, move them in (still encrypted)."""
+        h = os.path.join(HOME_DIR, "notes.tide"); v = os.path.join(VAULT_DIR, "notes.tide")
+        if vault_open() and os.path.exists(h) and not os.path.exists(v):
+            os.makedirs(VAULT_DIR, mode=0o700, exist_ok=True)
+            shutil.copy2(h, v)
+            for f in (h, h + ".bak"):
+                if os.path.exists(f):
+                    with open(f, "r+b") as fh:                # overwrite before deleting
+                        fh.write(secrets.token_bytes(os.path.getsize(f)))
+                    os.remove(f)
+            with open(os.path.join(HOME_DIR, "in-vault"), "w") as f:
+                f.write("Your Tide Notes are in the Vault. Open the Vault to read them.\n")
+
+    def setup(self, pw):
+        path, place, reachable = where()
+        if not reachable:
+            raise Err("Your notes are in the Vault. Open the Vault first.")
+        if os.path.exists(path):
+            raise Err("Tide Notes already has a password.")
+        if len(pw) < 6:
+            raise Err("Choose a password of at least 6 characters.")
+        self.salt = secrets.token_bytes(16); self.key = derive(pw, self.salt)
+        now = stamp()
+        self.data = {"version": 1, "notes": [{"id": new_id(), "kind": "note", "title": "Welcome to Tide Notes",
+                     "body": "Your notes are encrypted with your Tide Notes password.\n\n"
+                             "• Write notes here, and keep a journal under Journal.\n"
+                             "• Pin a note to the desktop and it becomes a sticky note.\n"
+                             "• When your Vault is open, your notes are kept inside it.\n\n"
+                             "If you forget the password, nobody can open these notes. Not even Undertow.",
+                     "color": "sea", "sticky": False, "created": now, "updated": now}]}
+        self.path = path
+        self._write()
+
+    def unlock(self, pw):
+        self._move_into_vault()
+        path, place, reachable = where()
+        if not reachable:
+            raise Err("Your notes are in the Vault. Open the Vault first.")
+        if not os.path.exists(path):
+            raise Err("Tide Notes hasn't been set up yet.")
+        with open(path, "rb") as f:
+            blob = f.read()
+        salt = blob[5:21]
+        key = derive(pw, salt)
+        try:
+            data = decrypt(key, blob)
+        except Exception:
+            time.sleep(1.0)                                   # slow down guessing
+            raise Err("That password didn't work.")
+        self.key, self.salt, self.data, self.path = key, salt, data, path
+
+    def lock_now(self):
+        self.key = None; self.salt = None; self.data = None; self.path = None
+
+    def _write(self):
+        write_atomic(self.path, encrypt(self.key, self.salt, self.data))
+
+    def need(self):
+        if self.data is None:
+            raise Err("locked", 423)
+        path, place, reachable = where()
+        if not reachable or path != self.path:                # the Vault closed (or opened) under us
+            if reachable and path != self.path and place == "vault":
+                # the Vault just opened: move the notes in, then keep going from there
+                self._write(); self._move_into_vault(); self.path = path; return
+            self.lock_now(); raise Err("locked", 423)
+
+    def find(self, nid):
+        for n in self.data["notes"]:
+            if n["id"] == nid:
+                return n
+        raise Err("That note isn't there any more.", 404)
+
+
+class Err(Exception):
+    def __init__(self, msg, code=400):
+        super().__init__(msg); self.code = code
+
+
+def stamp():
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def new_id():
+    return uuid.uuid4().hex[:12]
+
+
+def preview(body, n=120):
+    t = " ".join((body or "").split())
+    return t[:n] + ("…" if len(t) > n else "")
+
+
+def summary(n):
+    out = {k: n.get(k) for k in ("id", "kind", "title", "color", "sticky", "created", "updated", "day")} | {"preview": preview(n.get("body", ""))}
+    if not (out.get("title") or "").strip():   # no title yet: show the first line of the note
+        out["title"] = (n.get("body") or "").strip().split("\n")[0][:60]
+    return out
+
+
+STORE = Store()
+TOKEN = secrets.token_urlsafe(24)
+
+
+def handle(path, req):
+    s = STORE
+    if path == "/status":
+        return s.status()
+    if path == "/setup":
+        s.setup(req.get("password", "")); return s.status()
+    if path == "/unlock":
+        s.unlock(req.get("password", "")); return s.status()
+    if path == "/lock":
+        s.lock_now(); return s.status()
+    if path == "/settings":
+        s.idle_lock = max(0, int(req.get("idleLock", s.idle_lock)))
+        os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
+        with open(SETTINGS, "w") as f:
+            json.dump({"idleLock": s.idle_lock}, f)
+        return s.status()
+    s.need()
+    notes = s.data["notes"]
+    if path == "/list":
+        return {"notes": sorted((summary(n) for n in notes), key=lambda n: n["updated"], reverse=True)}
+    if path == "/get":
+        return s.find(req.get("id"))
+    if path == "/save":
+        inn = req.get("note") or {}
+        now = stamp()
+        if inn.get("id"):
+            n = s.find(inn["id"])
+        else:
+            n = {"id": new_id(), "kind": "note", "created": now, "sticky": False, "color": "sea"}
+            notes.append(n)
+        for k in ("title", "body"):
+            if k in inn:
+                n[k] = str(inn[k])[:200000]
+        if inn.get("kind") in ("note", "journal"):
+            n["kind"] = inn["kind"]
+        if inn.get("color") in COLORS:
+            n["color"] = inn["color"]
+        if "sticky" in inn:
+            n["sticky"] = bool(inn["sticky"])
+        n["updated"] = now
+        s._write()
+        return n
+    if path == "/delete":
+        n = s.find(req.get("id"))
+        notes.remove(n); s._write()
+        return {"deleted": n["id"], "sticky": n.get("sticky", False)}
+    if path == "/today":
+        day = datetime.date.today().isoformat()
+        for n in notes:
+            if n.get("kind") == "journal" and n.get("day") == day:
+                return n
+        now = stamp()
+        n = {"id": new_id(), "kind": "journal", "day": day, "title": datetime.date.today().strftime("%A %-d %B %Y"),
+             "body": "", "color": "sand", "sticky": False, "created": now, "updated": now}
+        notes.append(n); s._write()
+        return n
+    if path == "/password":
+        old, new = req.get("old", ""), req.get("new", "")
+        if derive(old, s.salt) != s.key:
+            time.sleep(1.0); raise Err("Your current password isn't right.")
+        if len(new) < 6:
+            raise Err("Choose a password of at least 6 characters.")
+        s.salt = secrets.token_bytes(16); s.key = derive(new, s.salt); s._write()
+        bak = s.path + ".bak"
+        if os.path.exists(bak):                               # the backup still opens with the old password
+            os.remove(bak)
+        return s.status()
+    raise Err("Unknown request.", 404)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, obj):
+        body = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        if self.headers.get("X-Tide-Token") != TOKEN:
+            return self._send(403, {"error": "forbidden"})
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            req = json.loads(self.rfile.read(n) or b"{}") if n else {}
+            busy = self.path not in ("/status", "/list", "/get") or not self.headers.get("X-Tide-Poll")
+            with STORE.lock:
+                if busy:
+                    STORE.last_use = time.time()
+                out = handle(self.path, req)
+            self._send(200, out)
+        except Err as e:
+            self._send(e.code, {"error": str(e)})
+        except Exception as e:
+            self._send(500, {"error": "Something went wrong: " + str(e)})
+
+
+def screen_locked():
+    try:
+        r = subprocess.run(["qdbus6", "org.freedesktop.ScreenSaver", "/ScreenSaver", "GetActive"],
+                           capture_output=True, text=True, timeout=3)
+        return r.stdout.strip() == "true"
+    except Exception:
+        return False
+
+
+def watcher():
+    """Lock when the screen locks, after the chosen idle time, and quit when long unused."""
+    while True:
+        time.sleep(5)
+        with STORE.lock:
+            idle = time.time() - STORE.last_use
+            if STORE.data is not None:
+                if screen_locked() or (STORE.idle_lock and idle > STORE.idle_lock * 60):
+                    STORE.lock_now()
+            elif idle > 6 * 3600:
+                os._exit(0)
+
+
+def serve():
+    os.makedirs(RUN_DIR, mode=0o700, exist_ok=True)
+    os.chmod(RUN_DIR, 0o700)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = srv.server_address[1]
+    tmp = CONN + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(f"{port} {TOKEN} {os.getpid()}\n")
+    os.replace(tmp, CONN)
+    threading.Thread(target=watcher, daemon=True).start()
+    srv.serve_forever()
+
+
+# ------------------------------------------------------------------ the command line
+def conn():
+    try:
+        port, token, pid = open(CONN).read().split()
+        os.kill(int(pid), 0)
+        return int(port), token
+    except Exception:
+        return None
+
+
+def ensure():
+    c = conn()
+    if c:
+        return c
+    subprocess.Popen([sys.argv[0], "serve"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    for _ in range(100):
+        time.sleep(0.05)
+        c = conn()
+        if c:
+            return c
+    sys.exit("tide-notes: the helper didn't start")
+
+
+def call(path, req=None):
+    import urllib.request
+    port, token = ensure()
+    r = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(req or {}).encode(),
+                               headers={"X-Tide-Token": token, "Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(r, timeout=30) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        return json.loads(e.read())
+
+
+def shell(script):
+    r = subprocess.run(["dbus-send", "--session", "--print-reply", "--dest=org.kde.plasmashell", "/PlasmaShell",
+                        "org.kde.PlasmaShell.evaluateScript", "string:" + script], capture_output=True, text=True)
+    return r.stdout + r.stderr
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "serve":
+        serve()
+    elif cmd == "token":
+        port, token = ensure(); print(port, token)
+    elif cmd == "status":
+        print(json.dumps(call("/status")))
+    elif cmd == "lock":
+        print(json.dumps(call("/lock")))
+    elif cmd in ("pin", "unpin") and len(sys.argv) > 2:
+        nid = "".join(ch for ch in sys.argv[2] if ch.isalnum())
+        if cmd == "pin":
+            script = f'''var ds = desktops(), found = false;
+for (var i = 0; i < ds.length; i++) {{ var ws = ds[i].widgets("org.veil.tidenotes.sticky");
+  for (var j = 0; j < ws.length; j++) {{ ws[j].currentConfigGroup = ["General"]; if (ws[j].readConfig("noteId", "") == "{nid}") found = true; }} }}
+if (!found && ds.length) {{ var d = ds[0], g = screenGeometry(d.screen);
+  var w = d.addWidget("org.veil.tidenotes.sticky", g.width - 360 - Math.floor(Math.random() * 160), 80 + Math.floor(Math.random() * 200), 280, 280);
+  w.currentConfigGroup = ["General"]; w.writeConfig("noteId", "{nid}"); w.reloadConfig(); }}
+print(found ? "already" : "added");'''
+        else:
+            script = f'''var ds = desktops(), n = 0;
+for (var i = 0; i < ds.length; i++) {{ var ws = ds[i].widgets("org.veil.tidenotes.sticky");
+  for (var j = 0; j < ws.length; j++) {{ ws[j].currentConfigGroup = ["General"]; if (ws[j].readConfig("noteId", "") == "{nid}") {{ ws[j].remove(); n++; }} }} }}
+print("removed " + n);'''
+        out = shell(script)
+        print("ok" if ("added" in out or "already" in out or "removed" in out) else "failed: " + out.strip())
+    else:
+        print(__doc__.split("HTTP (")[0].strip())
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

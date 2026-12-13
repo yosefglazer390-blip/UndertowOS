@@ -1,0 +1,3 @@
+#!/bin/sh
+# Sonar: see how hard your computer is working, and close programs that are stuck.
+exec plasmawindowed org.veil.sonar "$@"

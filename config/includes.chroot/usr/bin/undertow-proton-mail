@@ -1,0 +1,481 @@
+#!/usr/bin/python3
+"""Proton Mail, the Undertow way: Proton's own web app (mail.proton.me) in a window of its own.
+
+Works with every Proton account, free ones included. It keeps its own private profile
+(separate from your browser), only ever shows Proton's pages (other links open in your
+browser), shows new-mail notifications and the unread count, saves attachments to
+Downloads, writes emails for "mailto:" links, keeps running in the taskbar tray when you
+close the window, and goes through Tor while a Private Session is on.
+
+  undertow-proton-mail                 open it (or bring the open window forward)
+  undertow-proton-mail mailto:a@b.c    write an email
+  undertow-proton-mail --background    start in the tray (used at login, if "Start when I log in" is on)
+"""
+import os, re, subprocess, sys
+from urllib.parse import quote
+
+APP_ID = "org.veil.protonmail"
+HOME_URL = "https://mail.proton.me/"
+DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "undertow-proton-mail")
+
+
+def private_session():
+    try:
+        r = subprocess.run(["veil-privacy", "status"], capture_output=True, text=True, timeout=5)
+        return "mode=session" in r.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+TOR = private_session()
+flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+if TOR:
+    # everything through Tor (with a SOCKS5 proxy, Chromium hands web addresses to Tor to look up)
+    flags += " --proxy-server=socks5://127.0.0.1:9050"
+os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = flags.strip()
+
+from PyQt6.QtCore import Qt, QUrl, QSettings, QProcess, QTimer, pyqtSignal
+from PyQt6.QtGui import QIcon, QPixmap, QDesktopServices, QAction, QPainter, QLinearGradient, QColor
+from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
+                             QPushButton, QToolButton, QMenu, QStackedWidget, QSystemTrayIcon,
+                             QMessageBox, QProgressDialog)
+from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineSettings, QWebEngineDownloadRequest
+from PyQt6.QtWebEngineWidgets import QWebEngineView
+try:
+    from PyQt6.QtWebEngineCore import QWebEnginePermission   # Qt 6.8 and later
+except ImportError:
+    QWebEnginePermission = None
+
+
+def is_proton(url):
+    h = (url.host() or "").lower()
+    return url.scheme() == "https" and (h == "proton.me" or h.endswith(".proton.me"))
+
+
+def mailto_url(arg):
+    """mailto:… → Proton's composer with it filled in."""
+    return QUrl(HOME_URL + "inbox#mailto=" + quote(arg, safe=""))
+
+
+def downloads_dir():
+    try:
+        d = subprocess.run(["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True, timeout=3).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        d = ""
+    d = d if d and d != os.path.expanduser("~") else os.path.expanduser("~/Downloads")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+AUTOSTART = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                         "autostart", "org.veil.protonmail-tray.desktop")
+
+
+def set_autostart(on):
+    if on:
+        os.makedirs(os.path.dirname(AUTOSTART), exist_ok=True)
+        with open(AUTOSTART, "w") as f:
+            f.write("[Desktop Entry]\nType=Application\nName=Proton Mail (in the tray)\n"
+                    "Exec=undertow-proton-mail --background\nIcon=org.veil.protonmail\nNoDisplay=true\n"
+                    "X-KDE-autostart-phase=2\n")
+    elif os.path.exists(AUTOSTART):
+        os.remove(AUTOSTART)
+
+
+def unity_count(n):
+    """The unread number on the taskbar button (Plasma understands Unity's launcher signal)."""
+    try:
+        import dbus
+        bus = dbus.SessionBus()
+        msg = dbus.lowlevel.SignalMessage("/org/veil/protonmail", "com.canonical.Unity.LauncherEntry", "Update")
+        msg.append(f"application://{APP_ID}.desktop",
+                   dbus.Dictionary({"count": dbus.Int64(n), "count-visible": dbus.Boolean(n > 0)}, signature="sv"))
+        bus.send_message(msg)
+    except Exception:
+        pass
+
+
+class GlassBar(QWidget):
+    """The slim Undertow strip along the top of the window."""
+    def paintEvent(self, e):
+        p = QPainter(self)
+        g = QLinearGradient(0, 0, 0, self.height())
+        g.setColorAt(0, QColor("#3b4a5c")); g.setColorAt(0.5, QColor("#252f3c")); g.setColorAt(1, QColor("#171e27"))
+        p.fillRect(self.rect(), g)
+        p.fillRect(0, 0, self.width(), self.height() // 2, QColor(255, 255, 255, 18))
+        p.setPen(QColor(110, 190, 255, 70)); p.drawLine(0, self.height() - 1, self.width(), self.height() - 1)
+
+
+BAR_STYLE = """
+QWidget#bar QLabel { color: #e8edf2; }
+QWidget#bar QLabel#chip { color: #cfe6ff; background: rgba(70,140,220,0.22); border: 1px solid rgba(140,200,255,0.35);
+                          border-radius: 10px; padding: 2px 10px; }
+QWidget#bar QPushButton, QWidget#bar QToolButton {
+    color: #e8edf2; padding: 4px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.18);
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #55657a, stop:0.5 #3a4757, stop:1 #2c3744); }
+QWidget#bar QPushButton:hover, QWidget#bar QToolButton:hover { border-color: rgba(140,200,255,0.6); }
+QWidget#bar QPushButton#write { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #6ab0f0, stop:0.5 #3f86d0, stop:1 #2d6bb0);
+                                border-color: #8fbbe8; }
+QWidget#panel { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1d2a38, stop:1 #0b1118); }
+QWidget#panel QLabel { color: #e8edf2; }
+"""
+
+
+class MailPage(QWebEnginePage):
+    """Shows only Proton's pages; anything else opens in your browser."""
+    def acceptNavigationRequest(self, url, nav_type, is_main_frame):
+        if not is_main_frame or is_proton(url) or url.scheme() in ("about", "data", "blob"):
+            return True
+        if url.scheme() == "mailto":
+            self.setUrl(mailto_url(url.toString()))
+            return False
+        QDesktopServices.openUrl(url)
+        return False
+
+    def createWindow(self, _type):
+        # links opened "in a new tab": Proton's own pages stay here, the rest go to the browser
+        catcher = LinkCatcher(self.profile(), self)
+        return catcher
+
+
+class LinkCatcher(QWebEnginePage):
+    def __init__(self, profile, main):
+        super().__init__(profile, main)
+        self.main = main
+
+    def acceptNavigationRequest(self, url, nav_type, is_main_frame):
+        if is_proton(url):
+            self.main.setUrl(url)
+        elif url.scheme() == "mailto":
+            self.main.setUrl(mailto_url(url.toString()))
+        elif url.scheme() in ("http", "https"):
+            QDesktopServices.openUrl(url)
+        QTimer.singleShot(0, self.deleteLater)
+        return False
+
+
+class MailWindow(QMainWindow):
+    unread_changed = pyqtSignal(int)
+
+    def __init__(self, profile, tray_ok):
+        super().__init__()
+        self.settings = QSettings("Undertow", "ProtonMail")
+        self.tray_ok = tray_ok
+        self.tray = None          # set by main()
+        self.quitting = False
+        self.setWindowTitle("Proton Mail")
+        self.setWindowIcon(QIcon.fromTheme(APP_ID))
+        self.resize(1180, 780)
+        geo = self.settings.value("geometry")
+        if geo is not None:
+            self.restoreGeometry(geo)
+
+        # --- the web view
+        self.view = QWebEngineView(self)
+        self.page = MailPage(profile, self.view)
+        self.view.setPage(self.page)
+        s = self.page.settings()
+        s.setAttribute(QWebEngineSettings.WebAttribute.WebRTCPublicInterfacesOnly, True)
+        s.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
+        s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
+        s.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
+        s.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
+        if QWebEnginePermission is not None and hasattr(self.page, "permissionRequested"):
+            self.page.permissionRequested.connect(self.on_permission)
+        else:
+            self.page.featurePermissionRequested.connect(self.on_feature)
+        self.page.titleChanged.connect(self.on_title)
+        self.page.loadFinished.connect(self.on_loaded)
+
+        # --- the glass bar
+        bar = GlassBar(self); bar.setObjectName("bar"); bar.setFixedHeight(44)
+        row = QHBoxLayout(bar); row.setContentsMargins(10, 6, 10, 6); row.setSpacing(8)
+        logo = QLabel(); logo.setPixmap(QIcon.fromTheme(APP_ID).pixmap(26, 26))
+        name = QLabel("<b>Proton Mail</b>")
+        chip = QLabel("🔒 End-to-end encrypted" + (" · through Tor" if TOR else "")); chip.setObjectName("chip")
+        chip.setToolTip("Your mail is encrypted by Proton. This window keeps its own private profile, "
+                        "separate from your browser" + (", and goes through Tor while your Private Session is on." if TOR else "."))
+        write = QPushButton(QIcon.fromTheme("mail-message-new"), "Write"); write.setObjectName("write")
+        write.clicked.connect(lambda: self.open_url(mailto_url("mailto:")))
+        reload_ = QPushButton(QIcon.fromTheme("view-refresh"), ""); reload_.setToolTip("Reload")
+        reload_.clicked.connect(self.view.reload)
+        browser = QPushButton(QIcon.fromTheme("internet-web-browser"), ""); browser.setToolTip("Open this page in your browser")
+        browser.clicked.connect(lambda: QDesktopServices.openUrl(self.view.url()))
+        self.official = QToolButton(); self.official.setText("Proton's app")
+        self.official.setIcon(QIcon.fromTheme("download"))
+        self.official.setToolTip("Proton's own Proton Mail app, for paid Proton plans")
+        self.official.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.official.clicked.connect(self.official_menu)
+        for w in (logo, name, chip):
+            row.addWidget(w)
+        row.addStretch(1)
+        for w in (write, reload_, browser, self.official):
+            row.addWidget(w)
+
+        # --- the "can't reach Proton" panel
+        self.panel = QWidget(); self.panel.setObjectName("panel")
+        col = QVBoxLayout(self.panel); col.addStretch(1)
+        icon = QLabel(); icon.setPixmap(QIcon.fromTheme(APP_ID).pixmap(96, 96)); icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.panel_text = QLabel(); self.panel_text.setAlignment(Qt.AlignmentFlag.AlignCenter); self.panel_text.setWordWrap(True)
+        retry = QPushButton(QIcon.fromTheme("view-refresh"), "Try again"); retry.setFixedWidth(160)
+        retry.clicked.connect(self.retry)
+        col.addWidget(icon); col.addWidget(self.panel_text); col.addSpacing(10)
+        col.addWidget(retry, 0, Qt.AlignmentFlag.AlignCenter); col.addStretch(1)
+
+        self.stack = QStackedWidget(); self.stack.addWidget(self.view); self.stack.addWidget(self.panel)
+        body = QWidget(); v = QVBoxLayout(body); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0)
+        v.addWidget(bar); v.addWidget(self.stack, 1)
+        body.setStyleSheet(BAR_STYLE)
+        self.setCentralWidget(body)
+        self.view.setUrl(QUrl(HOME_URL))
+
+    # ---- web page events
+    def open_url(self, url):
+        self.stack.setCurrentWidget(self.view)
+        self.view.setUrl(url)
+        self.bring_forward()
+
+    def on_loaded(self, ok):
+        if ok:
+            self.stack.setCurrentWidget(self.view)
+        elif is_proton(self.view.url()) or self.view.url().isEmpty():
+            self.panel_text.setText("<h2>Can't reach Proton Mail</h2>"
+                                    + ("Tor is still connecting, or can't get through right now." if TOR
+                                       else "Check that you're connected to the internet.")
+                                    + "<br>Your mail is safe with Proton; it'll be here when you're back online.")
+            self.stack.setCurrentWidget(self.panel)
+
+    def retry(self):
+        self.stack.setCurrentWidget(self.view)
+        if self.view.url().isEmpty():
+            self.view.setUrl(QUrl(HOME_URL))
+        else:
+            self.view.reload()
+
+    def on_title(self, title):
+        # Proton puts the unread count in brackets in the title, e.g. "(3) Inbox | …" or "Inbox (3) | …"
+        m = re.search(r"\((\d+)\)", (title or "").split("|")[0])
+        n = int(m.group(1)) if m else 0
+        self.setWindowTitle(f"Proton Mail ({n})" if n else "Proton Mail")
+        self.unread_changed.emit(n)
+
+    def on_permission(self, perm):
+        # notifications from Proton are allowed; camera, microphone, location and the rest are not
+        P = QWebEnginePermission.PermissionType
+        if perm.permissionType() == P.Notifications and is_proton(perm.origin()):
+            perm.grant()
+        else:
+            perm.deny()
+
+    def on_feature(self, origin, feature):
+        F, Pol = QWebEnginePage.Feature, QWebEnginePage.PermissionPolicy
+        ok = feature == F.Notifications and is_proton(origin)
+        self.page.setFeaturePermission(origin, feature, Pol.PermissionGrantedByUser if ok else Pol.PermissionDeniedByUser)
+
+    # ---- Proton's own app
+    def official_menu(self):
+        self.official.setEnabled(False)
+        p = QProcess(self)
+        p.finished.connect(lambda *_: self._show_official(p))
+        p.start("proton-mail-official", ["status"])
+
+    def _show_official(self, p):
+        self.official.setEnabled(True)
+        info = dict(l.split("=", 1) for l in bytes(p.readAllStandardOutput()).decode().splitlines() if "=" in l)
+        m = QMenu(self)
+        if info.get("installed") == "yes":
+            m.addAction(QIcon.fromTheme("document-open"), "Open Proton's app",
+                        lambda: QProcess.startDetached("proton-mail-official", ["open"]))
+            if info.get("update") == "yes":
+                m.addAction(QIcon.fromTheme("update-none"), f"Update it to {info.get('latest')}", self.install_official)
+        else:
+            m.addAction(QIcon.fromTheme("download"), "Get Proton's app…", self.install_official)
+        m.addSeparator()
+        a = m.addAction("This window works with every Proton account."); a.setEnabled(False)
+        m.exec(self.official.mapToGlobal(self.official.rect().bottomLeft()))
+
+    def install_official(self):
+        ask = QMessageBox(self)
+        ask.setWindowTitle("Proton's own app")
+        ask.setIcon(QMessageBox.Icon.Question)
+        ask.setText("<b>Install Proton's own Proton Mail app?</b>")
+        ask.setInformativeText(
+            "Proton's app adds offline mail and Proton Calendar. On Linux it's still a beta, and Proton "
+            "keeps it for paid plans: free accounts get a short trial. This window keeps working either way.\n\n"
+            "It's downloaded from proton.me and checked against Proton's published checksum before it's installed.")
+        ask.setStandardButtons(QMessageBox.StandardButton.Cancel)
+        go = ask.addButton("Install", QMessageBox.ButtonRole.AcceptRole)
+        ask.exec()
+        if ask.clickedButton() is not go:
+            return
+        dlg = QProgressDialog("Getting ready…", None, 0, 0, self)
+        dlg.setWindowTitle("Proton's own app"); dlg.setMinimumWidth(420); dlg.setWindowModality(Qt.WindowModality.WindowModal)
+        dlg.show()
+        p = QProcess(self)
+        last = {"line": ""}
+
+        def out():
+            for line in bytes(p.readAllStandardOutput()).decode().splitlines():
+                if line.startswith("STEP "):
+                    dlg.setLabelText(line[5:] + "…")
+                if line.strip():
+                    last["line"] = line
+
+        def done(*_):
+            dlg.close()
+            line = last["line"]
+            if line.startswith("DONE"):
+                QMessageBox.information(self, "Proton's own app", line[5:] + "\nIt's in the Start menu as “Proton Mail (Proton's app)”.")
+            else:
+                QMessageBox.warning(self, "Proton's own app", line[7:] if line.startswith("FAILED ") else "It couldn't be installed.")
+        p.readyReadStandardOutput.connect(out)
+        p.finished.connect(done)
+        p.start("proton-mail-official", ["install"])
+
+    # ---- window
+    def bring_forward(self):
+        self.show()
+        self.setWindowState((self.windowState() & ~Qt.WindowState.WindowMinimized) | Qt.WindowState.WindowActive)
+        self.raise_(); self.activateWindow()
+
+    def closeEvent(self, e):
+        self.settings.setValue("geometry", self.saveGeometry())
+        if self.tray_ok and self.tray is not None and not self.quitting:
+            e.ignore(); self.hide()
+            if not self.settings.value("toldAboutTray", False, type=bool):
+                self.settings.setValue("toldAboutTray", True)
+                self.tray.showMessage(
+                    "Proton Mail is still running",
+                    "It stays in the taskbar tray so you hear about new mail. Right-click its icon to quit.",
+                    QIcon.fromTheme(APP_ID), 8000)
+            return
+        e.accept()
+
+
+def main():
+    QApplication.setApplicationName("Proton Mail")
+    QApplication.setOrganizationName("Undertow")
+    QApplication.setDesktopFileName(APP_ID)
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    background = "--background" in sys.argv
+    app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
+
+    # one window: a second start hands over its mailto: link (or just brings the window forward)
+    key = f"undertow-proton-mail-{os.getuid()}"
+    sock = QLocalSocket()
+    sock.connectToServer(key)
+    if sock.waitForConnected(500):
+        sock.write(((args[0] if args else "show") + "\n").encode()); sock.flush(); sock.waitForBytesWritten(1000)
+        return 0
+    QLocalServer.removeServer(key)
+    server = QLocalServer()
+    server.listen(key)
+
+    os.makedirs(DATA, mode=0o700, exist_ok=True)
+    profile = QWebEngineProfile("undertow-proton-mail", app)
+    profile.setPersistentStoragePath(os.path.join(DATA, "storage"))
+    profile.setCachePath(os.path.join(DATA, "cache"))
+    profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.AllowPersistentCookies)
+    profile.setHttpUserAgent(re.sub(r" QtWebEngine/[\d.]+", "", profile.httpUserAgent()))
+
+    tray_ok = QSystemTrayIcon.isSystemTrayAvailable()
+    win = MailWindow(profile, tray_ok)
+    tray = QSystemTrayIcon(QIcon.fromTheme(APP_ID), app)
+    win.tray = tray
+    tray.setToolTip("Proton Mail")
+    menu = QMenu()
+    menu.addAction(QIcon.fromTheme(APP_ID), "Open Proton Mail", win.bring_forward)
+    menu.addAction(QIcon.fromTheme("mail-message-new"), "Write an email", lambda: win.open_url(mailto_url("mailto:")))
+    menu.addSeparator()
+    login = QAction("Start when I log in (in the tray)", menu)
+    login.setCheckable(True)
+    login.setChecked(os.path.exists(AUTOSTART))
+    login.toggled.connect(set_autostart)
+    menu.addAction(login)
+    menu.addSeparator()
+
+    def quit_all():
+        win.quitting = True
+        win.close()
+        app.quit()
+    menu.addAction(QIcon.fromTheme("application-exit"), "Quit Proton Mail", quit_all)
+    tray.setContextMenu(menu)
+    def tray_clicked(reason):
+        if reason != QSystemTrayIcon.ActivationReason.Trigger:
+            return
+        if win.isVisible() and win.isActiveWindow():
+            win.hide()
+        else:
+            win.bring_forward()
+    tray.activated.connect(tray_clicked)
+    if tray_ok:
+        tray.show()
+
+    def unread(n):
+        tray.setToolTip(f"Proton Mail · {n} unread" if n else "Proton Mail")
+        unity_count(n)
+    win.unread_changed.connect(unread)
+
+    # new-mail notifications from Proton, shown as desktop notifications
+    last = {"n": None}
+
+    def present(notification):
+        last["n"] = notification
+        pm = QPixmap.fromImage(notification.icon()) if not notification.icon().isNull() else QIcon.fromTheme(APP_ID).pixmap(64, 64)
+        tray.showMessage(notification.title() or "Proton Mail", notification.message(), QIcon(pm), 10000)
+        notification.show()
+
+    def clicked():
+        win.bring_forward()
+        if last["n"] is not None:
+            last["n"].click()
+    profile.setNotificationPresenter(present)
+    tray.messageClicked.connect(clicked)
+
+    # attachments go to Downloads
+    def download(item):
+        d = downloads_dir()
+        base, ext = os.path.splitext(item.downloadFileName() or "attachment")
+        n, name = 1, base + ext
+        while os.path.exists(os.path.join(d, name)):
+            n += 1; name = f"{base} ({n}){ext}"
+        item.setDownloadDirectory(d); item.setDownloadFileName(name)
+
+        def finished():
+            if item.isFinished() and item.state() == QWebEngineDownloadRequest.DownloadState.DownloadCompleted:
+                tray.showMessage("Saved to Downloads", name, QIcon.fromTheme("folder-download"), 5000)
+        item.isFinishedChanged.connect(finished)
+        item.accept()
+    profile.downloadRequested.connect(download)
+
+    def incoming():
+        c = server.nextPendingConnection()
+        if c is None:
+            return
+
+        def read():
+            for line in bytes(c.readAll()).decode(errors="replace").splitlines():
+                line = line.strip()
+                if line.startswith("mailto:"):
+                    win.open_url(mailto_url(line))
+                else:
+                    win.bring_forward()
+        c.readyRead.connect(read)
+    server.newConnection.connect(incoming)
+
+    if args and args[0].startswith("mailto:"):
+        win.open_url(mailto_url(args[0]))
+    elif not (background and tray_ok):
+        win.show()
+
+    def tidy():
+        win.view.setPage(None)
+        win.page.deleteLater()
+    app.aboutToQuit.connect(tidy)
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

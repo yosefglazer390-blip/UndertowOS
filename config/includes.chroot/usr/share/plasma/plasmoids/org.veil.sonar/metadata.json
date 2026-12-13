@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "System Information",
+        "Description": "See how hard your computer is working, and close programs that are stuck",
+        "Icon": "org.veil.sonar",
+        "Id": "org.veil.sonar",
+        "License": "GPL-3.0-or-later",
+        "Name": "Sonar",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
