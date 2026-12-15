@@ -256,10 +256,13 @@ PlasmoidItem {
             }
         }
         RowLayout {
+            // never wider than the pill: when a pill is squeezed, its label ends in "…"
             id: row; anchors.centerIn: parent; spacing: 6
+            width: Math.min(implicitWidth, pl.width - 22)
             Image { visible: pl.icon.length > 0; source: pl.icon ? root.share + "icons/" + pl.icon + ".png" : ""
                     Layout.preferredWidth: 22; Layout.preferredHeight: 22; smooth: true }
-            PlasmaComponents.Label { text: pl.label; color: pl.kind === "go" ? "#05301f" : "white"; font.weight: Font.DemiBold }
+            PlasmaComponents.Label { text: pl.label; color: pl.kind === "go" ? "#05301f" : "white"; font.weight: Font.DemiBold
+                                     Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight }
         }
     }
     component ToolBtn: MouseArea {
@@ -525,17 +528,23 @@ PlasmoidItem {
 
                         // Lagoon Player's mini player: music without leaving your chats
                         LagoonMini {
-                            Layout.fillWidth: true
+                            Layout.fillWidth: true; Layout.maximumWidth: parent.width; Layout.minimumWidth: 0
                             Layout.preferredHeight: implicitHeight
                             compact: true
                             active: win.visible
                         }
 
+                        // these share the sidebar's width (together they're a little wider than it at
+                        // full size, which used to push this row and the Lagoon player past the edge)
                         RowLayout {
-                            Layout.fillWidth: true; spacing: 6
-                            Pill { label: "Add a contact"; icon: "add-contact"; onClicked: { root.overlay = "add"; root.api({ cmd: "qr" }, function (r) { root.qrPath = r.ok ? r.path : "" }) } }
-                            Pill { label: "New Tidepool"; icon: "group"; onClicked: { root.poolPicks = ({}); root.overlay = "pool" } }
-                            Item { Layout.fillWidth: true }
+                            Layout.fillWidth: true; Layout.maximumWidth: parent.width; spacing: 6
+                            Pill { label: "Add a contact"; icon: "add-contact"; Layout.fillWidth: true; Layout.minimumWidth: 60
+                                   Layout.maximumWidth: implicitWidth
+                                   onClicked: { root.overlay = "add"; root.api({ cmd: "qr" }, function (r) { root.qrPath = r.ok ? r.path : "" }) } }
+                            Pill { label: "New Tidepool"; icon: "group"; Layout.fillWidth: true; Layout.minimumWidth: 60
+                                   Layout.maximumWidth: implicitWidth
+                                   onClicked: { root.poolPicks = ({}); root.overlay = "pool" } }
+                            Item { Layout.fillWidth: true; Layout.minimumWidth: 0 }
                             Pill { label: "⋯"; onClicked: root.overlay = "settings"; Accessible.name: "Shoreline settings" }
                         }
                     }
