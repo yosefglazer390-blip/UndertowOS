@@ -33,6 +33,9 @@ VERSION = 1
 CHUNK = 32 * 1024            # file pieces (base64 keeps each line under MAX_LINE)
 MAX_FILE = 100 * 1024 * 1024
 AUTO_DOWNLOAD = 25 * 1024 * 1024
+MAX_AVATAR = 40 * 1024       # profile pictures: a small square JPEG or PNG (fits one line, base64)
+MAX_AVATAR_SIDE = 512
+PRESET_AVATARS = "/usr/share/plasma/avatars"
 CLEAN_EXT = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".heic", ".gif", ".bmp", ".pdf", ".mp3", ".flac", ".ogg",
              ".mp4", ".mov", ".m4a", ".docx", ".odt", ".xlsx", ".ods", ".pptx", ".odp", ".svg"}
 
@@ -114,6 +117,14 @@ def atomic_write(path, data):
     os.replace(tmp, path)
 
 
+def atomic_write_bytes(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
 def safe_name(n):
     n = os.path.basename(str(n or "").replace("\\", "/")).replace("\0", "").strip()
     n = "".join(ch for ch in n if ch >= " " and ch not in '<>:"|?*')
@@ -143,6 +154,33 @@ def downloads_dir():
     return d
 
 
+def picture_ok(data):
+    """Is this a small, plain JPEG or PNG we're happy to show? (Checks the bytes themselves,
+    never the name: profile pictures come from other people.) Returns its extension, or ""."""
+    if not isinstance(data, (bytes, bytearray)) or not 64 <= len(data) <= MAX_AVATAR:
+        return ""
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR":
+        w, h = struct.unpack(">II", data[16:24])
+        return ".png" if 0 < w <= MAX_AVATAR_SIDE and 0 < h <= MAX_AVATAR_SIDE else ""
+    if data[:3] == b"\xff\xd8\xff":
+        i = 2
+        while i + 9 < len(data):                     # walk the JPEG's segments to its frame header
+            if data[i] != 0xFF:
+                return ""
+            marker = data[i + 1]
+            if marker in (0xD8, 0x01, 0xFF) or 0xD0 <= marker <= 0xD7:
+                i += 1 if marker == 0xFF else 2
+                continue
+            seg = struct.unpack(">H", data[i + 2:i + 4])[0]
+            if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                h, w = struct.unpack(">HH", data[i + 5:i + 9])
+                return ".jpg" if 0 < w <= MAX_AVATAR_SIDE and 0 < h <= MAX_AVATAR_SIDE else ""
+            if seg < 2:
+                return ""
+            i += 2 + seg
+    return ""
+
+
 def safe_text(t, limit=4000):
     t = str(t or "")
     return "".join(ch for ch in t if ch == "\n" or ch >= " ")[:limit]
@@ -156,7 +194,7 @@ class Store:
         self.lock = threading.RLock()
         self.path = os.path.join(DATA, "state.json")
         self.d = {"name": "", "status": "online", "pm": "", "contacts": {}, "pools": {}, "requests": {},
-                  "blocked": [], "outbox": [], "files_out": {}, "files_in": {}, "settings": {"theme": 0, "history": False, "nowplaying": True,
+                  "blocked": [], "outbox": [], "files_out": {}, "files_in": {}, "avatar": "", "avatars": {}, "settings": {"theme": 0, "history": False, "nowplaying": True,
                                                               "signin_sounds": True, "wipe_on_panic": False}}
         if os.path.exists(self.path):
             try:
@@ -552,7 +590,8 @@ __OwningControllerProcess {os.getpid()}
     def status_msg(self):
         st = self.store.d["status"]
         return {"t": "status", "st": "offline" if (st == "invisible" or self.locked) else st, "pm": self.store.d["pm"],
-                "np": self.np if self.store.d["settings"].get("nowplaying") else "", "name": self.store.d["name"]}
+                "np": self.np if self.store.d["settings"].get("nowplaying") else "", "name": self.store.d["name"],
+                "av": self.store.d.get("avatar", "")}
 
     def broadcast_status(self):
         for c in list(self.conns.values()):
@@ -572,6 +611,13 @@ __OwningControllerProcess {os.getpid()}
                                       "np": safe_text(m.get("np"), 140), "name": safe_text(m.get("name"), 64)}
             if peer in self.store.contacts and m.get("name") and not self.store.contacts[peer].get("nick"):
                 self.store.contacts[peer]["name"] = safe_text(m.get("name"), 64)
+            # their profile picture: fetch it when it's new to us, drop it when they've removed it
+            av = str(m.get("av") or "")[:16]
+            if av != self.store.d["avatars"].get(peer, ""):
+                if av:
+                    conn.send({"t": "avatar-get"})
+                else:
+                    self.forget_avatar(peer)
             if first and self.peer_status[peer]["st"] != "offline" and peer in self.store.contacts \
                     and now() - self.started > 45:
                 nm = self.display_name(peer)
@@ -642,6 +688,11 @@ __OwningControllerProcess {os.getpid()}
                                            "text": f"{self.display_name(peer)} left the Tidepool.", "ts": now(), "kind": "sys"})
         elif t == "accepted":
             self.event({"e": "presence"})
+        elif t == "avatar-get":
+            data = self.my_avatar_bytes()
+            conn.send({"t": "avatar", "sha": self.store.d.get("avatar", "") if data else "", "data": b64(data) if data else ""})
+        elif t == "avatar":
+            self.on_avatar(peer, m)
 
     # ---------- files
     def send_file(self, key, path):
@@ -822,6 +873,108 @@ __OwningControllerProcess {os.getpid()}
                 "got": f.get("got", f["size"]), "path": f.get("path", ""), "cleaned": bool(f.get("cleaned"))}
 
     # ---------- conversations
+    # ---------- profile pictures
+    def avatar_dir(self):
+        d = os.path.join(DATA, "avatars")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        return d
+
+    def my_avatar_path(self):
+        for ext in (".jpg", ".png"):
+            p = os.path.join(DATA, "avatar" + ext)
+            if os.path.exists(p):
+                return p
+        return ""
+
+    def my_avatar_bytes(self):
+        p = self.my_avatar_path()
+        if not p:
+            return b""
+        try:
+            with open(p, "rb") as f:
+                data = f.read(MAX_AVATAR + 1)
+            return data if picture_ok(data) else b""
+        except OSError:
+            return b""
+
+    def peer_avatar_path(self, onion):
+        for ext in (".jpg", ".png"):
+            p = os.path.join(DATA, "avatars", onion + ext)
+            if os.path.exists(p):
+                return p
+        return ""
+
+    def set_avatar(self, path):
+        """Use the picture at PATH (made small and square by the app), or none if PATH is ""."""
+        data, ext = b"", ""
+        if path:
+            try:
+                with open(path, "rb") as f:
+                    data = f.read(MAX_AVATAR + 1)
+            except OSError:
+                return {"ok": False, "error": "Couldn't read that picture."}
+            ext = picture_ok(data)
+            if not ext:
+                return {"ok": False, "error": "That picture is too big, or isn't a JPEG or PNG."}
+        for old in (".jpg", ".png"):
+            try:
+                os.remove(os.path.join(DATA, "avatar" + old))
+            except FileNotFoundError:
+                pass
+        if data:
+            atomic_write_bytes(os.path.join(DATA, "avatar" + ext), data)
+        if path == os.path.join(RUN, "avatar-new.jpg"):     # the app's cropped copy: ours now
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        with self.store.lock:
+            self.store.d["avatar"] = hashlib.sha256(data).hexdigest()[:16] if data else ""
+            self.store.save()
+        self.broadcast_status()
+        self.event({"e": "presence"})
+        return {"ok": True}
+
+    def on_avatar(self, peer, m):
+        try:
+            data = unb64(str(m.get("data") or "")) if m.get("data") else b""
+        except Exception:
+            return
+        if not data:
+            return self.forget_avatar(peer)
+        ext = picture_ok(data)
+        sha = hashlib.sha256(data).hexdigest()[:16]
+        if not ext or sha != str(m.get("sha") or ""):
+            log("ignored a profile picture that didn't check out, from", peer[:8])
+            return
+        d = self.avatar_dir()
+        for old in (".jpg", ".png"):
+            try:
+                os.remove(os.path.join(d, peer + old))
+            except FileNotFoundError:
+                pass
+        atomic_write_bytes(os.path.join(d, peer + ext), data)
+        with self.store.lock:
+            self.store.d["avatars"][peer] = sha
+            self.store.save()
+        self.event({"e": "presence"})
+
+    def forget_avatar(self, peer):
+        for ext in (".jpg", ".png"):
+            try:
+                os.remove(os.path.join(DATA, "avatars", peer + ext))
+            except FileNotFoundError:
+                pass
+        with self.store.lock:
+            if self.store.d["avatars"].pop(peer, None) is not None:
+                self.store.save()
+        self.event({"e": "presence"})
+
+    @staticmethod
+    def pic_url(path, sha):
+        # the app shows pictures by path; the fingerprint on the end makes it notice a new one
+        return ("file://" + path + "?v=" + sha) if path and sha else ""
+
     def display_name(self, onion):
         c = self.store.contacts.get(onion)
         if c:
@@ -1127,6 +1280,7 @@ __OwningControllerProcess {os.getpid()}
             return {"ok": True}
         if cmd == "remove":
             onion = str(req.get("onion", ""))
+            self.forget_avatar(onion)
             with st.lock:
                 st.contacts.pop(onion, None)
                 st.d["outbox"] = [i for i in st.d["outbox"] if i["to"] != onion]
@@ -1195,6 +1349,18 @@ __OwningControllerProcess {os.getpid()}
                 st.save()
             self.broadcast_status()
             return {"ok": True}
+        if cmd == "avatar":
+            return self.set_avatar(str(req.get("path") or ""))
+        if cmd == "avatar-presets":
+            out = []
+            face = os.path.join(HOME, ".face.icon")
+            if os.path.isfile(face):
+                out.append({"path": os.path.realpath(face), "label": "Your account picture"})
+            for root_, _dirs, files in os.walk(PRESET_AVATARS):
+                for fn in sorted(files):
+                    if fn.lower().endswith((".png", ".jpg", ".jpeg")):
+                        out.append({"path": os.path.join(root_, fn), "label": os.path.splitext(fn)[0].replace("-", " ")})
+            return {"ok": True, "presets": out[:40]}
         if cmd == "panic":
             self.locked = True
             self.broadcast_status()
@@ -1233,12 +1399,18 @@ __OwningControllerProcess {os.getpid()}
                              "np": ps.get("np", ""), "verified": bool(c.get("verified")), "connected": bool(c.get("key")),
                              "waiting": not online and any(r["onion"] == o for r in st.d.get("pending_out", [])),
                              "error": "" if online else self.last_error.get(o, ""),
-                             "unread": self.unread.get("c:" + o, 0)})
+                             "unread": self.unread.get("c:" + o, 0),
+                             "pic": self.pic_url(self.peer_avatar_path(o), st.d["avatars"].get(o, ""))})
         contacts.sort(key=lambda x: (not x["online"], x["name"].lower()))
         pools = [{"gid": g, "name": p["name"], "members": [{"onion": m["onion"], "name": self.display_name(m["onion"]) if m["onion"] != self.onion else st.d["name"],
-                                                            "online": m["onion"] == self.onion or self.is_online(m["onion"])} for m in p["members"]],
+                                                            "online": m["onion"] == self.onion or self.is_online(m["onion"]),
+                                                            "pic": self.pic_url(self.my_avatar_path(), st.d.get("avatar", "")) if m["onion"] == self.onion
+                                                            else self.pic_url(self.peer_avatar_path(m["onion"]), st.d["avatars"].get(m["onion"], ""))}
+                                                           for m in p["members"]],
                   "unread": self.unread.get("p:" + g, 0)} for g, p in st.pools.items()]
         return {"me": {"name": st.d["name"], "status": st.d["status"], "pm": st.d["pm"], "np": self.np, "id": self.my_id(),
+                       "pic": self.pic_url(self.my_avatar_path(), st.d.get("avatar", "")),
+                       "picTemp": os.path.join(RUN, "avatar-new.jpg"),
                        "onion": self.onion or "", "mode": MODE, "tor": {"ready": self.tor_ready, "progress": self.tor_progress,
                                                                    "error": "" if self.tor_ready else self.tor_error}},
                 "contacts": contacts, "pools": pools, "requests": list(st.d["requests"].values()),

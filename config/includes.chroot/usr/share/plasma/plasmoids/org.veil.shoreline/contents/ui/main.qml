@@ -48,14 +48,21 @@ PlasmoidItem {
     ]
 
     // ---------- state from the daemon ----------
-    property var st: ({ me: { name: "", status: "online", pm: "", np: "", id: "", mode: "everyday", tor: { ready: false, progress: 0 } },
+    property var st: ({ me: { name: "", status: "online", pm: "", np: "", id: "", pic: "", picTemp: "", mode: "everyday", tor: { ready: false, progress: 0 } },
                         contacts: [], pools: [], requests: [], settings: {}, locked: false, outbox: 0 })
     property int seq: 0
     property string curKey: ""          // "c:<onion>" or "p:<gid>"
     property var lines: []
     property string query: ""
     property string toast: ""
-    property string overlay: ""         // "", "add", "verify", "pool", "remove", "settings"
+    property string overlay: ""         // "", "add", "verify", "pool", "remove", "settings", "picture"
+    property string picSrc: ""          // the picture being framed in "Your picture"
+    property var picPresets: []
+    function openPicture() {
+        root.picSrc = ""
+        root.overlay = "picture"
+        root.api({ cmd: "avatar-presets" }, function (r) { root.picPresets = r.ok ? r.presets : [] })
+    }
     property var verifyWords: []
     property string qrPath: ""
     property bool picker: false
@@ -298,6 +305,7 @@ PlasmoidItem {
     component Avatar: Rectangle {
         id: av
         property string onion
+        property string pic: ""             // file:// picture (theirs, or mine), else the coloured square
         property int size: 36
         width: size; height: size; radius: size * 0.22
         border.width: 1; border.color: "#80c8d2dc"
@@ -306,7 +314,26 @@ PlasmoidItem {
             GradientStop { position: 0.45; color: root.avatar(av.onion)[1] }
             GradientStop { position: 1; color: root.tone("#141a21", "#060708") }
         }
+        // the picture, with the same rounded corners (Canvas clips; plain Images can't round)
+        Canvas {
+            id: picCanvas
+            anchors.fill: parent; anchors.margins: 1
+            visible: av.pic.length > 0
+            property string src: av.pic
+            onSrcChanged: { if (src && !isImageLoaded(src)) loadImage(src); requestPaint() }
+            onImageLoaded: requestPaint()
+            onWidthChanged: requestPaint()
+            onPaint: {
+                var c = getContext("2d"); c.reset()
+                if (!src || !isImageLoaded(src)) return
+                var w = width, h = height, r = Math.max(0, av.radius - 1)
+                c.beginPath(); c.moveTo(r, 0); c.lineTo(w - r, 0); c.arcTo(w, 0, w, r, r); c.lineTo(w, h - r); c.arcTo(w, h, w - r, h, r)
+                c.lineTo(r, h); c.arcTo(0, h, 0, h - r, r); c.lineTo(0, r); c.arcTo(0, 0, r, 0, r); c.closePath(); c.clip()
+                c.drawImage(src, 0, 0, w, h)
+            }
+        }
         Rectangle { x: 2; y: 2; width: parent.width - 4; height: parent.height * 0.38; radius: parent.radius
+            opacity: av.pic.length > 0 ? 0.55 : 1
             gradient: Gradient { GradientStop { position: 0; color: "#70ffffff" } GradientStop { position: 1; color: "#00ffffff" } } }
     }
     component Field: PlasmaComponents.TextField {
@@ -323,6 +350,14 @@ PlasmoidItem {
         Rectangle {
             anchors.fill: parent
             gradient: Gradient { GradientStop { position: 0; color: root.tone("#151d28", "#070809") } GradientStop { position: 1; color: root.tone("#0c1118", "#040506") } }
+        }
+
+        FileDialog {
+            id: picDialog
+            title: "Choose your picture"
+            fileMode: FileDialog.OpenFile
+            nameFilters: ["Pictures (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff)"]
+            onAccepted: root.picSrc = String(selectedFile)
         }
 
         FileDialog {
@@ -367,7 +402,14 @@ PlasmoidItem {
                             Rectangle {
                                 Layout.preferredWidth: 70; Layout.preferredHeight: 70; radius: 14
                                 color: { var s = st.me.status; return s === "away" ? "#ffd75a" : s === "busy" ? "#ff7a6b" : s === "invisible" ? "#7d8896" : "#5cffb0" }
-                                Avatar { anchors.centerIn: parent; onion: st.me.onion || "me"; size: 62 }
+                                Avatar { anchors.centerIn: parent; onion: st.me.onion || "me"; pic: st.me.pic || ""; size: 62 }
+                                MouseArea {
+                                    id: myPicArea
+                                    anchors.fill: parent; cursorShape: Qt.PointingHandCursor; hoverEnabled: true
+                                    onClicked: root.openPicture()
+                                    Accessible.role: Accessible.Button; Accessible.name: "Change your picture"
+                                    PlasmaComponents.ToolTip { text: "Change your picture"; visible: myPicArea.containsMouse }
+                                }
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 2
@@ -472,7 +514,7 @@ PlasmoidItem {
                                             anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; spacing: 10
                                             Item { Layout.preferredWidth: 36; Layout.preferredHeight: 36
                                                 Repeater { model: Math.min(3, pr.modelData.members.length)
-                                                    delegate: Avatar { required property int index; onion: pr.modelData.members[index].onion; size: 22
+                                                    delegate: Avatar { required property int index; onion: pr.modelData.members[index].onion; pic: pr.modelData.members[index].pic || ""; size: 22
                                                         x: [0, 14, 6][index]; y: [0, 4, 14][index]; radius: 11 } } }
                                             ColumnLayout { Layout.fillWidth: true; spacing: 0
                                                 PlasmaComponents.Label { text: pr.modelData.name; color: root.text1; elide: Text.ElideRight; Layout.fillWidth: true }
@@ -506,7 +548,7 @@ PlasmoidItem {
                                         RowLayout {
                                             anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; spacing: 10
                                             Item { Layout.preferredWidth: 36; Layout.preferredHeight: 36
-                                                Avatar { onion: cr.modelData.onion }
+                                                Avatar { onion: cr.modelData.onion; pic: cr.modelData.pic || "" }
                                                 Image { source: root.orbFor(cr.modelData.status, cr.modelData.online); width: 16; height: 16; x: 25; y: 25 } }
                                             ColumnLayout { Layout.fillWidth: true; spacing: 0
                                                 PlasmaComponents.Label {
@@ -623,7 +665,7 @@ PlasmoidItem {
                             Layout.fillWidth: true; spacing: 12
                             Item {
                                 Layout.preferredWidth: 46; Layout.preferredHeight: 46
-                                Avatar { visible: !root.isPool; onion: root.curContact ? root.curContact.onion : ""; size: 46 }
+                                Avatar { visible: !root.isPool; onion: root.curContact ? root.curContact.onion : ""; pic: root.curContact ? (root.curContact.pic || "") : ""; size: 46 }
                                 Image { visible: !root.isPool && !!root.curContact; width: 16; height: 16; x: 33; y: 33
                                     source: root.curContact ? root.orbFor(root.curContact.status, root.curContact.online) : "" }
                                 Image { visible: root.isPool; anchors.fill: parent; source: root.share + "icons/group.png" }
@@ -901,6 +943,132 @@ PlasmoidItem {
                             onClicked: root.api({ cmd: "add", id: addId.text, name: addName.text, msg: addMsg.text }, function (r) {
                                 if (r.ok) { root.overlay = ""; addId.text = ""; addName.text = ""; addMsg.text = ""; root.showToast("Request on its way. They'll show up once they accept."); root.poll() } }) }
                         Pill { label: "Close"; onClicked: root.overlay = "" } }
+                }
+            }
+
+            // your picture
+            Glass {
+                visible: root.overlay === "picture"
+                anchors.centerIn: parent; width: 600; height: picCol.implicitHeight + 32
+                MouseArea { anchors.fill: parent }
+                ColumnLayout {
+                    id: picCol; anchors.fill: parent; anchors.margins: 16; spacing: 12
+                    PlasmaComponents.Label { text: "Your picture"; color: root.text1; font.pixelSize: 20; font.family: "Varela Round" }
+                    RowLayout {
+                        spacing: 16
+                        // the frame: drag to move the picture, scroll or slide to zoom
+                        ColumnLayout {
+                            spacing: 6
+                            Rectangle {
+                                Layout.preferredWidth: 204; Layout.preferredHeight: 204; radius: 16
+                                color: "#0c1118"; border.width: 1; border.color: "#90c8d2dc"
+                                Item {
+                                    id: cropFrame
+                                    anchors.centerIn: parent; width: 200; height: 200
+                                    clip: true
+                                    visible: root.picSrc.length > 0
+                                    property real zoom: 1
+                                    readonly property real cover: cropImg.implicitWidth > 0 ? Math.max(width / cropImg.implicitWidth, height / cropImg.implicitHeight) : 1
+                                    function centre() { cropImg.x = (width - cropImg.width) / 2; cropImg.y = (height - cropImg.height) / 2 }
+                                    function keepIn() {
+                                        cropImg.x = Math.min(0, Math.max(width - cropImg.width, cropImg.x))
+                                        cropImg.y = Math.min(0, Math.max(height - cropImg.height, cropImg.y))
+                                    }
+                                    onZoomChanged: {
+                                        // zoom about the middle of the frame
+                                        var cx = (width / 2 - cropImg.x) / cropImg.width, cy = (height / 2 - cropImg.y) / cropImg.height
+                                        cropImg.width = cropImg.implicitWidth * cover * zoom; cropImg.height = cropImg.implicitHeight * cover * zoom
+                                        cropImg.x = width / 2 - cx * cropImg.width; cropImg.y = height / 2 - cy * cropImg.height
+                                        keepIn()
+                                    }
+                                    Image {
+                                        id: cropImg
+                                        source: root.picSrc
+                                        autoTransform: true          // phone photos the right way up
+                                        sourceSize.width: 1600; sourceSize.height: 1600
+                                        asynchronous: true
+                                        smooth: true; mipmap: true
+                                        onStatusChanged: if (status === Image.Ready) {
+                                            cropFrame.zoom = 1
+                                            width = implicitWidth * cropFrame.cover; height = implicitHeight * cropFrame.cover
+                                            cropFrame.centre()
+                                        }
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                                        drag.target: cropImg
+                                        drag.minimumX: cropFrame.width - cropImg.width; drag.maximumX: 0
+                                        drag.minimumY: cropFrame.height - cropImg.height; drag.maximumY: 0
+                                        onWheel: (w) => { cropFrame.zoom = Math.max(1, Math.min(4, cropFrame.zoom * (w.angleDelta.y > 0 ? 1.1 : 1 / 1.1))) }
+                                    }
+                                }
+                                // nothing being framed: the picture I have now (or the coloured square)
+                                Avatar {
+                                    anchors.centerIn: parent; visible: root.picSrc.length === 0
+                                    onion: st.me.onion || "me"; pic: st.me.pic || ""; size: 180
+                                }
+                            }
+                            PlasmaComponents.Slider {
+                                Layout.preferredWidth: 204
+                                visible: root.picSrc.length > 0
+                                from: 1; to: 4; value: cropFrame.zoom
+                                onMoved: cropFrame.zoom = value
+                            }
+                            PlasmaComponents.Label {
+                                visible: root.picSrc.length > 0; Layout.preferredWidth: 204; horizontalAlignment: Text.AlignHCenter
+                                text: "Drag to move · scroll to zoom"; color: root.text2; font.pixelSize: 11
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true; Layout.alignment: Qt.AlignTop; spacing: 8
+                            Pill { label: "Choose a picture…"; icon: "send-files"; onClicked: picDialog.open() }
+                            PlasmaComponents.Label { visible: root.picPresets.length > 0; text: "Or pick one of these:"; color: root.text2 }
+                            Flow {
+                                Layout.fillWidth: true; spacing: 6
+                                Repeater {
+                                    model: root.picPresets
+                                    delegate: MouseArea {
+                                        id: pz
+                                        required property var modelData
+                                        width: 52; height: 52; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.picSrc = "file://" + modelData.path
+                                        Accessible.role: Accessible.Button; Accessible.name: modelData.label
+                                        PlasmaComponents.ToolTip { text: pz.modelData.label; visible: pz.containsMouse }
+                                        Rectangle {
+                                            anchors.fill: parent; radius: 11; color: "#0c1118"
+                                            border.width: pz.containsMouse || root.picSrc === "file://" + pz.modelData.path ? 2 : 1
+                                            border.color: pz.containsMouse || root.picSrc === "file://" + pz.modelData.path ? root.glow : "#60c8d2dc"
+                                            Image { anchors.fill: parent; anchors.margins: 3; source: "file://" + pz.modelData.path
+                                                    sourceSize.width: 96; sourceSize.height: 96; fillMode: Image.PreserveAspectCrop; asynchronous: true }
+                                        }
+                                    }
+                                }
+                            }
+                            PlasmaComponents.Label {
+                                Layout.fillWidth: true; wrapMode: Text.WordWrap; color: root.text2; font.pixelSize: 12
+                                text: "Your contacts and Tidepool members see this picture. It's made small and square first, "
+                                      + "which also removes hidden photo info like where it was taken."
+                                      + (st.me.mode === "session" ? " In a Private Session it's forgotten when the session ends." : "")
+                            }
+                        }
+                    }
+                    RowLayout { spacing: 8
+                        Pill { label: "Use this picture"; kind: "go"; visible: root.picSrc.length > 0
+                            onClicked: {
+                                var out = st.me.picTemp
+                                cropFrame.grabToImage(function (res) {
+                                    if (!res.saveToFile(out)) { root.showToast("Couldn't save that picture. Try another one."); return }
+                                    root.api({ cmd: "avatar", path: out }, function (r) {
+                                        if (r.ok) { root.overlay = ""; root.picSrc = ""; root.showToast("Your new picture is on its way to your contacts."); root.poll() }
+                                        else root.showToast(r.error || "That picture didn't work. Try another one.")
+                                    })
+                                }, Qt.size(128, 128))
+                            } }
+                        Pill { label: "Remove my picture"; kind: "no"; visible: root.picSrc.length === 0 && !!st.me.pic
+                            onClicked: root.api({ cmd: "avatar", path: "" }, function () { root.overlay = ""; root.showToast("Picture removed."); root.poll() }) }
+                        Item { Layout.fillWidth: true }
+                        Pill { label: root.picSrc.length > 0 ? "Cancel" : "Close"; onClicked: { root.picSrc = ""; root.overlay = "" } } }
                 }
             }
 
