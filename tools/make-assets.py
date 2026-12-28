@@ -69,6 +69,7 @@ ICON_NAMES = {
     "sonar":      ["org.veil.sonar"],
     "protonmail": ["org.veil.protonmail"],
     "riptide":    ["org.veil.riptide"],
+    "welcome":    ["org.veil.welcome", "veil-install"],   # Welcome and Install Undertow (the Start orb stays "orb")
     "crashes":    ["tools-report-bug", "org.kde.drkonqi", "drkonqi", "org.kde.drkonqi.coredump.gui"],
     "orb":        ORB_NAMES,      # the glowing Ω ring: Start button, installer, distro logo
 }
@@ -164,11 +165,13 @@ def assets():
 
     sddm = SHARE / "sddm/themes/veil-graphite"
     hd.save(sddm / "background.jpg", quality=90)
-    shutil.copy(ORB_SVG, sddm / "orb.svg")
+    Image.open(SRC_ICONS / "orb.png").convert("RGBA").resize((168, 168), Image.LANCZOS).save(sddm / "orb.png")
 
     ply = SHARE / "plymouth/themes/veil"
     hd.resize((1280, 720), Image.LANCZOS).save(ply / "background.png")
-    rsvg(BOOT_SVG, ply / "orb.png", 200)
+    # the boot screen and the login screen show the same orb as the Start button
+    orb_art = Image.open(SRC_ICONS / "orb.png").convert("RGBA")
+    orb_art.resize((200, 200), Image.LANCZOS).save(ply / "orb.png")
     Image.new("RGBA", (8, 6), (44, 52, 62, 230)).save(ply / "track.png")
     Image.new("RGBA", (8, 6), (127, 233, 255, 255)).save(ply / "fill.png")
 

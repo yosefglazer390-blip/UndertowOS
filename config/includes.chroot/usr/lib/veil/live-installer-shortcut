@@ -19,7 +19,7 @@ Type=Application
 Name=Install Undertow
 Comment=Install Undertow on this computer
 Exec=undertow-install
-Icon=veil-orb
+Icon=veil-install
 Terminal=false
 EOF
 chmod 0755 "$TARGET"

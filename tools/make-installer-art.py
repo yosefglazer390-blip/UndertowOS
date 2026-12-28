@@ -20,7 +20,8 @@ def cover(src, w, h):
 b64 = lambda p: base64.b64encode(open(p, "rb").read()).decode()
 
 # the logo
-subprocess.run(["rsvg-convert", "-w", "512", "-h", "512", os.path.join(ROOT, "assets/brand/undertow-boot.svg"), "-o", f"{TMP}/logo512.png"], check=True)
+# the orb (the same art as the Start button), at 512 px
+Image.open(os.path.join(ROOT, "assets/icons/source/orb.png")).convert("RGBA").resize((512, 512), Image.LANCZOS).save(f"{TMP}/logo512.png")
 Image.open(f"{TMP}/logo512.png").resize((256, 256), Image.LANCZOS).save(os.path.join(OUT, "undertow-logo.png"))
 
 # the welcome page: Sunlit Deep, the logo, the wordmark

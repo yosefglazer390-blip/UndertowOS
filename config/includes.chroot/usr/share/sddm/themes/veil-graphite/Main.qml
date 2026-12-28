@@ -79,7 +79,7 @@ Rectangle {
 
             Image {
                 anchors.horizontalCenter: parent.horizontalCenter
-                source: "orb.svg"
+                source: "orb.png"
                 sourceSize.width: 84; sourceSize.height: 84
             }
 
@@ -174,7 +174,7 @@ Rectangle {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.margins: 28
-        text: "Undertow 1.0.40"
+        text: "Undertow 1.0.41"
         color: "#a3b1c0"; font.pixelSize: 13
     }
 }
