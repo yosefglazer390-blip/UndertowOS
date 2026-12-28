@@ -1,6 +1,7 @@
 # Hardware support so the live USB works on real laptops
 firmware-linux-free
 firmware-misc-nonfree
+firmware-nvidia-graphics
 firmware-iwlwifi
 firmware-realtek
 firmware-atheros
