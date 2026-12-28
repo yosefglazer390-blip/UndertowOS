@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Riptide Player
+GenericName=Video Player
+Comment=Watch videos, with subtitles and a mini player
+Exec=riptide %f
+Icon=org.veil.riptide
+Terminal=false
+Categories=AudioVideo;Video;Player;
+MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/quicktime;video/x-ms-wmv;video/x-flv;video/mpeg;video/mp2t;video/3gpp;video/ogg;video/x-ogm+ogg;video/vnd.avi;video/x-m4v;video/dv;
+Keywords=video;movie;film;player;subtitles;mp4;mkv;watch;
+StartupNotify=true

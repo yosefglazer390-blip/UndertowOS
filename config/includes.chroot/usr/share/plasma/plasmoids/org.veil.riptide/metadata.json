@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Undertow" }],
+        "Category": "Multimedia",
+        "Description": "Undertow's video player",
+        "Icon": "org.veil.riptide",
+        "Id": "org.veil.riptide",
+        "License": "GPL-3.0-or-later",
+        "Name": "Riptide Player",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

@@ -72,6 +72,9 @@ case "$1" in
   start)
     [ "$(get screensaver bubbles)" = off ] && [ "$2" != --anyway ] && exit 0
     running && exit 0
+    # not over a video: Riptide notes how long it's keeping the screen on for
+    until=$(cat "${XDG_RUNTIME_DIR:-/tmp}/riptide-playing" 2>/dev/null)
+    [ -n "$until" ] && [ "$until" -gt "$(date +%s)" ] 2>/dev/null && exit 0
     # not over a locked screen
     if command -v qdbus6 >/dev/null 2>&1; then
       [ "$(qdbus6 org.freedesktop.ScreenSaver /ScreenSaver GetActive 2>/dev/null)" = true ] && exit 0

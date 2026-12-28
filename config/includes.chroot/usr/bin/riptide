@@ -1,0 +1,395 @@
+#!/usr/bin/python3
+"""Riptide Player, Undertow's video player.
+
+  riptide [FILE]            open Riptide (playing FILE); if it's already open, FILE plays there
+  riptide --take            (the window) the file waiting to be opened, once
+  riptide subs VIDEO|FILE   subtitles as JSON: the cues of FILE, or the files found next to VIDEO
+  riptide history           recent videos and where you stopped, as JSON
+  riptide remember FILE POS DURATION   note where you stopped (not in a Private Session)
+  riptide forget [FILE]     forget one video, or all of them
+  riptide thumb FILE        a small picture from the video (made once, kept in your cache)
+  riptide near FILE         the previous and next videos in the same folder, as JSON
+  riptide awake SECONDS     keep the screen on for that long (the window repeats it while playing)
+  riptide quiet-music       pause Lagoon if it's playing
+  riptide mini on|off       float Riptide small in the corner, above other windows, or put it back
+"""
+import hashlib, json, os, re, shutil, socket, subprocess, sys, time
+
+RUN = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+NOTE = os.path.join(RUN, "riptide-open")
+PLAYING = os.path.join(RUN, "riptide-playing")          # the screensaver checks this too
+DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "riptide")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "riptide")
+HISTORY = os.path.join(DATA, "history.json")
+VIDEO_EXT = {".mp4", ".m4v", ".mkv", ".webm", ".avi", ".mov", ".wmv", ".flv", ".mpg", ".mpeg", ".ts", ".m2ts",
+             ".mts", ".3gp", ".ogv", ".vob", ".divx", ".asf"}
+SUB_EXT = (".srt", ".vtt")
+MAX_HISTORY = 30
+TITLE = "Riptide Player"
+
+
+def out(obj):
+    print(json.dumps(obj, separators=(",", ":"), ensure_ascii=False))
+
+
+def private_session():
+    try:
+        r = subprocess.run(["veil-privacy", "status"], capture_output=True, text=True, timeout=5)
+        return "mode=session" in r.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def local_path(arg):
+    if arg.startswith("file://"):
+        from urllib.parse import unquote
+        arg = unquote(arg[7:])
+    return os.path.realpath(arg)
+
+
+# ---------------------------------------------------------------- opening
+def window_open():
+    r = subprocess.run(["pgrep", "-u", str(os.getuid()), "-f", "plasmawindowed org.veil.riptide$"], capture_output=True)
+    return r.returncode == 0
+
+
+def launch(argv):
+    if argv:
+        f = local_path(argv[0])
+        if os.path.isfile(f):
+            tmp = NOTE + ".tmp"
+            with open(tmp, "w") as fh:
+                fh.write(f)
+            os.replace(tmp, NOTE)
+    if window_open():
+        return 0                       # the open window picks the note up within a second
+    os.execvp("plasmawindowed", ["plasmawindowed", "org.veil.riptide"])
+
+
+def take():
+    try:
+        with open(NOTE) as fh:
+            f = fh.read().strip()
+        os.remove(NOTE)
+    except OSError:
+        return 0
+    if os.path.isfile(f):
+        print(f)
+    return 0
+
+
+# ---------------------------------------------------------------- subtitles
+TS = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})")
+
+
+def secs(m):
+    h, mi, s, ms = m.groups()
+    return int(h or 0) * 3600 + int(mi) * 60 + int(s) + int(ms.ljust(3, "0")[:3]) / 1000
+
+
+def clean(text):
+    text = re.sub(r"\{\\[^}]*\}", "", text)                  # {\an8} and other styling codes
+    text = re.sub(r"</?(?:i|b|u|font|c|v|ruby|rt|lang)[^>]*>", "", text, flags=re.I)
+    text = re.sub(r"<\d{2}:\d{2}[^>]*>", "", text)           # karaoke timestamps in VTT
+    return text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").strip()
+
+
+def parse_subs(path):
+    raw = open(path, "rb").read(8 * 1024 * 1024)
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    cues = []
+    for block in re.split(r"\n\s*\n", text):
+        lines = [l for l in block.split("\n") if l.strip()]
+        for i, line in enumerate(lines):
+            if "-->" in line:
+                a, _, b = line.partition("-->")
+                ma, mb = TS.search(a), TS.search(b)
+                if ma and mb:
+                    body = clean("\n".join(lines[i + 1:]))
+                    if body:
+                        cues.append([round(secs(ma), 3), round(secs(mb), 3), body])
+                break
+    cues.sort(key=lambda c: c[0])
+    return cues
+
+
+def find_subs(video):
+    d, base = os.path.dirname(video), os.path.splitext(os.path.basename(video))[0]
+    found = []
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return found
+    for n in names:
+        if n.lower().endswith(SUB_EXT) and (n.startswith(base + ".") or os.path.splitext(n)[0] == base):
+            middle = n[len(base):-4].strip(".")
+            found.append({"path": os.path.join(d, n), "label": (middle.upper() if middle else "Subtitles") + " (file)"})
+    subdir = os.path.join(d, "Subs")
+    if os.path.isdir(subdir):
+        for n in sorted(os.listdir(subdir)):
+            if n.lower().endswith(SUB_EXT):
+                found.append({"path": os.path.join(subdir, n), "label": os.path.splitext(n)[0] + " (file)"})
+    return found[:20]
+
+
+def subs(arg):
+    p = local_path(arg)
+    if p.lower().endswith(SUB_EXT):
+        try:
+            out({"ok": True, "cues": parse_subs(p)})
+        except OSError:
+            out({"ok": False, "error": "Couldn't read that subtitle file."})
+    else:
+        out({"ok": True, "files": find_subs(p)})
+    return 0
+
+
+# ---------------------------------------------------------------- history
+def load_history():
+    try:
+        with open(HISTORY) as fh:
+            h = json.load(fh)
+        return h if isinstance(h, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def save_history(h):
+    os.makedirs(DATA, mode=0o700, exist_ok=True)
+    tmp = HISTORY + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(h[:MAX_HISTORY], fh)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, HISTORY)
+
+
+def history():
+    out({"ok": True, "private": private_session(),
+         "items": [dict(i, exists=os.path.isfile(i.get("path", ""))) for i in load_history()]})
+    return 0
+
+
+def remember(path, pos, dur):
+    if private_session():
+        return 0
+    path = local_path(path)
+    pos, dur = float(pos), float(dur)
+    h = [i for i in load_history() if i.get("path") != path]
+    # finished (or nearly): start from the top next time
+    if dur > 0 and pos > dur - max(15, dur * 0.04):
+        pos = 0
+    h.insert(0, {"path": path, "name": os.path.splitext(os.path.basename(path))[0], "pos": round(pos, 1),
+                 "dur": round(dur, 1), "when": int(time.time())})
+    save_history(h)
+    return 0
+
+
+def forget(path=None):
+    if path:
+        p = local_path(path)
+        save_history([i for i in load_history() if i.get("path") != p])
+        try:
+            os.remove(thumb_path(p))
+        except OSError:
+            pass
+    else:
+        save_history([])
+        shutil.rmtree(os.path.join(CACHE, "thumbs"), ignore_errors=True)
+    return 0
+
+
+# ---------------------------------------------------------------- thumbnails
+def thumb_path(p):
+    try:
+        st = os.stat(p)
+        key = f"{p}|{st.st_size}|{int(st.st_mtime)}"
+    except OSError:
+        key = p
+    return os.path.join(CACHE, "thumbs", hashlib.sha1(key.encode()).hexdigest()[:20] + ".jpg")
+
+
+def duration_of(p):
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", p],
+                           capture_output=True, text=True, timeout=20)
+        return float(r.stdout.strip() or 0)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return 0.0
+
+
+def thumb(path):
+    p = local_path(path)
+    t = thumb_path(p)
+    if not os.path.exists(t) and os.path.isfile(p):
+        os.makedirs(os.path.dirname(t), mode=0o700, exist_ok=True)
+        dur = duration_of(p)
+        at = min(max(dur * 0.12, 1.0), 300.0) if dur > 2 else 0
+        tmp = t + ".tmp.jpg"
+        try:
+            subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-ss", f"{at:.2f}", "-i", p,
+                            "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "4", tmp],
+                           capture_output=True, timeout=30)
+            if os.path.getsize(tmp) > 0:
+                os.replace(tmp, t)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+    if os.path.exists(t):
+        print(t)
+    return 0
+
+
+# ---------------------------------------------------------------- the folder
+def natural(s):
+    return [int(x) if x.isdigit() else x.lower() for x in re.split(r"(\d+)", s)]
+
+
+def near(path):
+    p = local_path(path)
+    d = os.path.dirname(p)
+    try:
+        vids = sorted((n for n in os.listdir(d) if os.path.splitext(n)[1].lower() in VIDEO_EXT and not n.startswith(".")),
+                      key=natural)
+    except OSError:
+        vids = []
+    name = os.path.basename(p)
+    i = vids.index(name) if name in vids else -1
+    prev = os.path.join(d, vids[i - 1]) if i > 0 else ""
+    nxt = os.path.join(d, vids[i + 1]) if 0 <= i < len(vids) - 1 else ""
+    out({"prev": prev, "next": nxt, "index": i + 1, "count": len(vids)})
+    return 0
+
+
+# ---------------------------------------------------------------- keep the screen on
+def awake(seconds):
+    seconds = max(1, min(600, int(float(seconds))))
+    with open(PLAYING, "w") as fh:
+        fh.write(str(int(time.time()) + seconds))
+    try:
+        import dbus
+        bus = dbus.SessionBus()
+        ss = dbus.Interface(bus.get_object("org.freedesktop.ScreenSaver", "/ScreenSaver"), "org.freedesktop.ScreenSaver")
+        cookie = ss.Inhibit(TITLE, "Playing a video")
+        time.sleep(seconds)            # the hold ends when this process does, even if the window crashes
+        try:
+            ss.UnInhibit(cookie)
+        except Exception:
+            pass
+    except Exception:
+        time.sleep(seconds)
+    return 0
+
+
+def asleep():
+    try:
+        os.remove(PLAYING)
+    except OSError:
+        pass
+    subprocess.run(["pkill", "-u", str(os.getuid()), "-f", "riptide awake"], capture_output=True)
+    return 0
+
+
+# ---------------------------------------------------------------- Lagoon
+def quiet_music():
+    sock = os.path.join(RUN, "lagoon-mpv.sock")
+    if not os.path.exists(sock):
+        return 0
+    try:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(1.5)
+        s.connect(sock)
+        s.sendall(b'{"command":["set_property","pause",true]}\n')
+        s.recv(4096)
+        s.close()
+    except OSError:
+        pass
+    return 0
+
+
+# ---------------------------------------------------------------- mini mode (a KWin script)
+MINI_JS = """
+var on = %(on)s;
+var list = workspace.windowList();
+for (var i = 0; i < list.length; i++) {
+    var w = list[i];
+    if (w.caption !== %(title)s || w.resourceClass.toString().indexOf("plasmawindowed") < 0) continue;
+    var area = workspace.clientArea(KWin.PlacementArea, w);
+    w.keepAbove = on;
+    if (on) {
+        var mw = 440, mh = 248;
+        w.frameGeometry = { x: area.x + area.width - mw - 24, y: area.y + area.height - mh - 24, width: mw, height: mh };
+    } else {
+        var nw = Math.min(1040, area.width - 80), nh = Math.min(640, area.height - 80);
+        w.frameGeometry = { x: area.x + (area.width - nw) / 2, y: area.y + (area.height - nh) / 2, width: nw, height: nh };
+    }
+}
+"""
+
+
+def mini(state):
+    on = state == "on"
+    os.makedirs(CACHE, mode=0o700, exist_ok=True)
+    js = os.path.join(CACHE, "mini.js")
+    with open(js, "w") as fh:
+        fh.write(MINI_JS % {"on": "true" if on else "false", "title": json.dumps(TITLE)})
+    name = "riptide-mini"
+    q = shutil.which("qdbus6") or shutil.which("qdbus")
+    if not q:
+        out({"ok": False})
+        return 1
+    subprocess.run([q, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", name], capture_output=True)
+    r = subprocess.run([q, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", js, name],
+                       capture_output=True, text=True)
+    sid = r.stdout.strip()
+    ok = r.returncode == 0 and sid.lstrip("-").isdigit() and int(sid) >= 0
+    if ok:
+        for path in (f"/Scripting/Script{sid}", f"/{sid}"):
+            if subprocess.run([q, "org.kde.KWin", path, "org.kde.kwin.Script.run"], capture_output=True).returncode == 0:
+                break
+        time.sleep(0.3)
+        subprocess.run([q, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", name], capture_output=True)
+    out({"ok": ok})
+    return 0
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else ""
+    a = argv[2:]
+    if cmd == "--take":
+        return take()
+    if cmd == "subs" and a:
+        return subs(a[0])
+    if cmd == "history":
+        return history()
+    if cmd == "remember" and len(a) == 3:
+        return remember(*a)
+    if cmd == "forget":
+        return forget(a[0] if a else None)
+    if cmd == "thumb" and a:
+        return thumb(a[0])
+    if cmd == "near" and a:
+        return near(a[0])
+    if cmd == "awake" and a:
+        return awake(a[0])
+    if cmd == "asleep":
+        return asleep()
+    if cmd == "quiet-music":
+        return quiet_music()
+    if cmd == "mini" and a and a[0] in ("on", "off"):
+        return mini(a[0])
+    if cmd in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    return launch(argv[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

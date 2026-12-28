@@ -290,7 +290,25 @@ def mail():
     return tile(glass, neon, core)
 
 
-MOTIFS = {"vim": vim, "vault": vault, "unsafe": unsafe, "kate": kate, "kvantum": kvantum, "lynis": lynis, "spectacle": spectacle, "notes": notes, "sonar": sonar, "mail": mail}
+def riptide():
+    """Riptide Player: a glass play button riding a curling wave."""
+    play = "M420 318 Q420 290 446 304 L668 430 Q692 444 668 458 L446 584 Q420 598 420 570 Z"
+    wave = ("M268 640 C320 576 392 560 452 590 C500 614 528 660 584 664 C640 668 680 630 700 596 "
+            "C720 630 716 690 668 716 C620 742 548 726 500 700 C440 668 380 672 330 700 C300 716 280 700 268 640 Z")
+    curl = "M700 596 C676 560 634 556 612 580 C596 598 606 624 630 624 C648 624 656 606 646 596"
+    glass = f'''<path d="{play}" fill="url(#gfill)"/>
+      <path d="M420 318 Q420 290 446 304 L620 402 Q520 400 420 440 Z" fill="#ffffff" fill-opacity="0.16"/>
+      <path d="{wave}" fill="#3fc8ff" fill-opacity="0.28"/>'''
+    neon = f'''<path d="{play}" fill="none" stroke="url(#neon)" stroke-width="10" stroke-linejoin="round"/>
+      <path d="M268 640 C320 576 392 560 452 590 C500 614 528 660 584 664 C640 668 680 630 700 596" fill="none" stroke="url(#neon)" stroke-width="14" stroke-linecap="round"/>
+      <path d="{curl}" fill="none" stroke="url(#neon)" stroke-width="12" stroke-linecap="round"/>
+      <path d="M300 712 C360 676 420 680 480 708 C540 736 610 742 660 720" fill="none" stroke="url(#neon)" stroke-opacity="0.5" stroke-width="8" stroke-linecap="round"/>'''
+    core = '''<path d="M268 640 C320 576 392 560 452 590 C500 614 528 660 584 664 C640 668 680 630 700 596" fill="none" stroke="#ffffff" stroke-opacity="0.6" stroke-width="4.5" stroke-linecap="round"/>
+      <path d="M446 320 L640 430" stroke="#ffffff" stroke-opacity="0.45" stroke-width="4" stroke-linecap="round"/>'''
+    return tile(glass, neon, core)
+
+
+MOTIFS = {"vim": vim, "vault": vault, "unsafe": unsafe, "kate": kate, "kvantum": kvantum, "lynis": lynis, "spectacle": spectacle, "notes": notes, "sonar": sonar, "mail": mail, "riptide": riptide}
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)

@@ -2,7 +2,16 @@
 
 A friendly everyday desktop with privacy underneath. Built on **Debian 13 "trixie"** with **KDE Plasma 6**, themed in **Undertow Graphite**: smoked graphite glass, glossy icon tiles and blue light streaks on slate.
 
-This is **Undertow 1.0.39** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, 18 wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
+This is **Undertow 1.0.40** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, 18 wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
+
+
+## Undertow 1.0.40
+
+- **Riptide Player**, Undertow's video player. Videos you open from your files play in it.
+  - **The window:** glass controls fade away while you watch. Drop a video onto the window, double-click for full screen, or float it small in a corner above your other windows (mini mode).
+  - **Subtitles:** the ones inside a video, and .srt or .vtt files sitting next to it (or in a Subs folder), with bigger and smaller sizes.
+  - **Picking up where you left off:** recent videos with thumbnails, and on to the next video in the folder when one ends.
+  - **Good manners:** it keeps the screen from sleeping or locking while a video plays, and pauses Lagoon's music when one starts. In a Private Session it doesn't remember what you watched.
 
 
 ## Undertow 1.0.39

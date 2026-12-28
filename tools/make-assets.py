@@ -68,6 +68,7 @@ ICON_NAMES = {
     "tidenotes":  ["org.veil.tidenotes"],
     "sonar":      ["org.veil.sonar"],
     "protonmail": ["org.veil.protonmail"],
+    "riptide":    ["org.veil.riptide"],
     "crashes":    ["tools-report-bug", "org.kde.drkonqi", "drkonqi", "org.kde.drkonqi.coredump.gui"],
     "orb":        ORB_NAMES,      # the glowing Ω ring: Start button, installer, distro logo
 }

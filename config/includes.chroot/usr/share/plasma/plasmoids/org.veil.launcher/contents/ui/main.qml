@@ -24,7 +24,7 @@ PlasmoidItem {
 
     readonly property var pinnedIds: [
         "org.veil.browser.desktop", "org.kde.dolphin.desktop", "org.veil.lagoon.desktop", "org.veil.shoreline.desktop",
-        "org.kde.gwenview.desktop", "mpv.desktop", "org.kde.kwrite.desktop",
+        "org.kde.gwenview.desktop", "org.veil.riptide.desktop", "org.kde.kwrite.desktop",
         "org.veil.flash.desktop", "org.kde.konsole.desktop", "org.kde.kcalc.desktop", "org.kde.discover.desktop"
     ]
 
@@ -32,7 +32,7 @@ PlasmoidItem {
     readonly property var plainNames: ({
         "org.kde.dolphin.desktop": "My Files", "org.kde.gwenview.desktop": "Image Viewer", "org.kde.ark.desktop": "Archives",
         "org.kde.kwrite.desktop": "Text Editor", "org.kde.kate.desktop": "Code Editor", "org.kde.konsole.desktop": "Terminal",
-        "org.kde.spectacle.desktop": "Screenshot", "mpv.desktop": "Video Player", "org.kde.kcalc.desktop": "Calculator",
+        "org.kde.spectacle.desktop": "Screenshot", "org.kde.kcalc.desktop": "Calculator",
         "org.kde.discover.desktop": "App Store", "systemsettings.desktop": "System Settings", "org.kde.kinfocenter.desktop": "System Info",
         "org.kde.drkonqi.coredump.gui.desktop": "Crash Reports"
     })
@@ -47,7 +47,8 @@ PlasmoidItem {
         "firefox-esr.desktop", "org.kde.drkonqi.coredump.gui.desktop", "org.kde.plasma.emojier.desktop",
         "org.kde.kinfocenter.desktop", "org.kde.kmenuedit.desktop", "org.kde.plasma-systemmonitor.desktop",
         "org.kde.discover.urlhandler.desktop", "shoreline-panic.desktop", "org.veil.welcome.desktop",
-        "org.kde.plasma-welcome.desktop", "kdesystemsettings.desktop", "org.freedesktop.Xwayland.desktop", "rs.ruffle.Ruffle.desktop"
+        "org.kde.plasma-welcome.desktop", "kdesystemsettings.desktop", "org.freedesktop.Xwayland.desktop", "rs.ruffle.Ruffle.desktop",
+        "mpv.desktop"
     ]
     readonly property var groupOrder: ["Internet", "Games", "Media & art", "Tools", "System"]
     function groupFor(cats, id) {

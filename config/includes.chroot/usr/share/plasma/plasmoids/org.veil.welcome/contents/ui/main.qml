@@ -621,6 +621,7 @@ PlasmoidItem {
                                         { icon: "org.veil.treasurechest", name: "Treasure Chest", what: "Keeps your passwords locked in an encrypted file" },
                                         { icon: "org.veil.tidenotes", name: "Tide Notes", what: "Encrypted notes, a journal and desktop sticky notes" },
                                         { icon: "org.veil.protonmail", name: "Proton Mail", what: "Encrypted email, in a private window of its own" },
+                                        { icon: "org.veil.riptide", name: "Riptide Player", what: "Videos, with subtitles and a mini player" },
                                         { icon: "preferences-desktop", name: "Personalize", what: "Themes, wallpapers, sounds and updates" }
                                     ]
                                     RowLayout {
