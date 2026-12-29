@@ -37,12 +37,12 @@ cp -- "${1:?bundle}" "$W/bundle.tar.xz" && cp -- "${2:?signature}" "$W/bundle.si
   || { echo "FAILED Couldn't read the update file. Nothing was changed."; exit 1; }
 BUNDLE="$W/bundle.tar.xz"; SIG="$W/bundle.sig"
 say "Checking Undertow's signature"
-gpgv --keyring "$KEYRING" "$SIG" "$BUNDLE" >/dev/null 2>&1 || { echo "FAILED This update isn't signed by Undertow. Nothing was changed."; exit 1; }
+gpgv --ignore-time-conflict --keyring "$KEYRING" "$SIG" "$BUNDLE" >/dev/null 2>&1 || { echo "FAILED This update isn't signed by Undertow. Nothing was changed."; exit 1; }
 REPO=""
 if [ -n "${3:-}" ]; then
   cp -- "$3" "$W/debs.tar" && cp -- "${4:?package store signature}" "$W/debs.sig" \
     || { echo "FAILED Couldn't read the update's programs. Nothing was changed."; exit 1; }
-  gpgv --keyring "$KEYRING" "$W/debs.sig" "$W/debs.tar" >/dev/null 2>&1 \
+  gpgv --ignore-time-conflict --keyring "$KEYRING" "$W/debs.sig" "$W/debs.tar" >/dev/null 2>&1 \
     || { echo "FAILED The update's programs aren't signed by Undertow. Nothing was changed."; exit 1; }
   tar -C "$W" -xf "$W/debs.tar" debs || { echo "FAILED The update's programs couldn't be unpacked."; exit 1; }
   chmod -R a+rX "$W/debs"; chmod 755 "$W"
@@ -70,6 +70,8 @@ missing=""
 while IFS= read -r p; do [ -n "$p" ] && ! dpkg -s "$p" >/dev/null 2>&1 && missing="$missing $p"; done < "$D/packages.txt"
 if [ -n "$missing" ]; then
   say "Adding new software:$missing"
+  # apt refuses Debian's lists if the clock is behind: set it first
+  [ -x /usr/lib/veil/clock-sync ] && /usr/lib/veil/clock-sync >/dev/null 2>&1 || true
   done_local=""
   if [ -n "$REPO" ] && [ -s "$REPO/Packages" ]; then
     # from the update's own package store: apt sees only it plus what's already installed

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Undertow: keep the clock right. A wrong clock makes apt refuse Debian's updates and can
+# stop Tor connecting (see /usr/lib/veil/clock-sync).
+set -e
+systemctl enable undertow-clock.timer
+systemctl enable systemd-timesyncd.service 2>/dev/null || true
+echo "veil: clock sync enabled"

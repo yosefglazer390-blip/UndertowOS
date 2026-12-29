@@ -2,7 +2,12 @@
 
 A friendly everyday desktop with privacy underneath. Built on **Debian 13 "trixie"** with **KDE Plasma 6**, themed in **Undertow Graphite**: smoked graphite glass, glossy icon tiles and blue light streaks on slate.
 
-This is **Undertow 1.0.41** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, 18 wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
+This is **Undertow 1.0.42** (the first stable release was 1.0; formerly Veil OS). Every update gets its own number: 1.0.1, 1.0.2… It builds a bootable live ISO that starts straight into the Undertow Graphite desktop, with an easy installer, Lagoon Player, the Shoreline messenger, Undertow Guard, a Tails-inspired Private Session, the Undertow Start menu, 18 wallpapers, a sound theme, Flash games via Ruffle, and **Undertow Personalize** for customizing it all yourself (see `CUSTOMIZE.md`).
+
+
+## Undertow 1.0.42
+
+- **The clock sets itself.** Undertow now checks the time with trusted HTTPS sites at startup and every hour (through Tor in a Private Session), and keeps it steady with Debian's time sync. Virtual machines and PCs shared with Windows often keep their clock in local time, which left Undertow hours behind, and apt then refused Debian's updates. Updates now fix the clock first too.
 
 
 ## Undertow 1.0.41

@@ -1,0 +1,8 @@
+[Unit]
+Description=Undertow: set the clock from trusted HTTPS sites
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/veil/clock-sync

@@ -1,0 +1,25 @@
+#!/bin/sh
+# clock-sync (root): set the clock from the "Date" of well-known HTTPS sites.
+# Virtual machines and computers shared with Windows often keep the hardware clock in local
+# time, which Linux reads as UTC, so the clock can start hours off. A clock that's wrong makes
+# apt refuse Debian's updates ("Not live until …") and can stop Tor connecting. The sites'
+# certificates are checked, so nobody in between can set the time. In a Private Session this
+# goes through Tor. Run at startup and every hour (undertow-clock.timer) and before updates.
+[ "$(id -u)" = 0 ] || { echo "clock-sync: run as root" >&2; exit 1; }
+proxy=""
+if command -v veil-privacy >/dev/null && veil-privacy status 2>/dev/null | grep -q "mode=session"; then
+  proxy="--socks5-hostname 127.0.0.1:9050"
+fi
+for url in https://deb.debian.org https://www.debian.org https://github.com https://www.torproject.org; do
+  d=$(curl -sSI --max-time 15 $proxy "$url" 2>/dev/null | tr -d '\r' | sed -n 's/^[Dd]ate: //p' | head -n1)
+  [ -n "$d" ] || continue
+  t=$(date -d "$d" +%s 2>/dev/null) || continue
+  [ "$t" -gt 1767225600 ] || continue          # a sane answer: after 1 January 2026
+  now=$(date +%s); off=$((t - now)); off=${off#-}
+  if [ "$off" -lt 30 ]; then echo "clock-sync: clock is right"; exit 0; fi
+  date -s "@$t" >/dev/null || exit 1
+  echo "clock-sync: clock was off by ${off}s; set from $url"
+  exit 0
+done
+echo "clock-sync: couldn't reach any site to check the time" >&2
+exit 1

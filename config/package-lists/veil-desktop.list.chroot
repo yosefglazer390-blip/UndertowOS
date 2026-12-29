@@ -136,3 +136,5 @@ xdg-user-dirs
 tuxpaint
 tuxpaint-stamps-default
 swayidle
+# keep the clock right (with /usr/lib/veil/clock-sync)
+systemd-timesyncd

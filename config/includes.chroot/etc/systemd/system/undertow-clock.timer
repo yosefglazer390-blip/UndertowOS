@@ -1,0 +1,10 @@
+[Unit]
+Description=Undertow: keep the clock right (at startup and every hour)
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=1h
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target
